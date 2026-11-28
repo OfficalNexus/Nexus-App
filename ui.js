@@ -15,6 +15,7 @@ window.UI = (() => {
     download: '<path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/>',
     refresh: '<path d="M20 11a8 8 0 0 0-14.9-3M4 5v4h4M4 13a8 8 0 0 0 14.9 3M20 19v-4h-4"/>',
     trash: '<path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/>',
+    broom: '<g transform="rotate(40 12 12)"><path d="M12 2.5v9.5"/><path d="M8.6 12h6.8v2.6H8.6z"/><path d="M8.6 14.6 6.8 21.5h10.4l-1.8-6.9"/><path d="M10.4 15.4l-.5 5.6M13.6 15.4l.5 5.6M12 15.4v5.6"/></g>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     sound: '<path d="m4 9 4 0 5-4v14l-5-4H4zM16 8c3 2 3 6 0 8M19 5c5 4 5 10 0 14"/>'
   };

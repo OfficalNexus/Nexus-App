@@ -64,3 +64,11 @@ Never put GitHub tokens in source files. The workflow uses the built-in `GITHUB_
 ## Suggested next development step
 
 Add real tuning support only after selecting a specific supported device and method. Start with one model, document the protocol/API, add detection and capability validation, implement a reversible operation, and keep all unsupported devices read-only. Test disconnects, invalid rates, permission failures, and recovery before enabling any Apply action.
+
+## Clean page (1.9.0)
+
+- `cleaner.js` (main process) does all scanning and deleting. The renderer only sends a category id over IPC (`clean:scan`, `clean:run`); every path is built in `cleaner.js` from a fixed whitelist.
+- Categories: %TEMP%, C:\Windows\Temp, Prefetch (*.pf), thumbnail/icon cache, Windows Update download cache, crash dumps and error reports, browser caches (Chrome/Edge/Firefox, off by default), Recycle Bin (off by default), DNS cache.
+- Only the contents of those folders are deleted. Links are never followed, files in use are skipped and counted, and shallow or protected roots (C:\Windows, the user profile, ...) are refused.
+- The Windows build is forced to run as administrator (`requestedExecutionLevel: requireAdministrator` in `package.json`), so Windows shows a UAC prompt each time Nexus opens. Without admin (for example `npm start`), the admin-only options are greyed out.
+- `node test-cleaner.js` tests the deletion and safety logic on any OS. It is not part of the packaged app.

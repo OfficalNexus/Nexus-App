@@ -7,6 +7,7 @@
   const storageKey = 'nexus-tools-v11';
   const lastSeenVersionKey = 'nexus-last-seen-version';
   const builtInChangelog = {
+    '1.9.0': ['Added a Clean page with a broom icon for removing Windows junk files.', 'Cleans %TEMP%, Windows Temp, Prefetch, the thumbnail cache, Windows Update downloads, crash dumps, browser caches, the Recycle Bin and the DNS cache.', 'Nexus now asks for administrator access when it opens so system folders can be cleaned.'],
     '1.8.1': ['Added a smooth full-turn animation when the refresh icon is clicked.', 'The refresh motion gives clear feedback while Nexus checks for updates.', 'The green update icon and silent installation behavior remain unchanged.'],
     '1.8.0': ['Added a soft live-light background with drifting aurora motion.', 'Improved Home and Settings navigation with a sliding page transition and animated active indicator.', 'Added staggered content entrance motion while respecting the animations setting.'],
     '1.7.2': ['Polished bold typography across navigation, metrics, and window labels.', 'Fixed the Home screen version fallback so it shows the current app version immediately.', 'Kept spacing, colors, animations, and the Discord-style updater unchanged.'],
@@ -88,8 +89,8 @@
   }
   window.aurora?.onUpdateState?.(state => { updateState = state; renderUpdateDialog(); });
   window.aurora?.getUpdateState?.().then(state => { if (state) { updateState = state; renderUpdateDialog(); } }).catch(() => {});
-  const pageTitles = { home: 'Home', settings: 'Settings' };
-  let appVersion = '1.7.2';
+  const pageTitles = { home: 'Home', clean: 'Clean', settings: 'Settings' };
+  let appVersion = '1.9.0';
   let updateState = { status: 'idle' };
   function changelogEntries(version = appVersion, notes = '') {
     const external = String(notes || '').split(/\n+/).map(item => item.replace(/^[-*•]\s*/, '').trim()).filter(Boolean);
@@ -210,6 +211,76 @@
     } catch (_) { /* Audio must never interrupt a device test. */ }
   }
 
+  let cleanState = { scan: null, scanning: false, busy: false, current: '', selected: new Set(), results: {}, message: '' };
+  const formatSize = value => {
+    const n = Number(value) || 0;
+    if (n < 1024) return `${n} B`;
+    const units = ['KB', 'MB', 'GB', 'TB'];
+    let size = n, unit = -1;
+    do { size /= 1024; unit++; } while (size >= 1024 && unit < units.length - 1);
+    return `${size >= 100 ? size.toFixed(0) : size.toFixed(1)} ${units[unit]}`;
+  };
+  function cleanSelectedBytes() {
+    if (!cleanState.scan) return 0;
+    return cleanState.scan.categories.filter(item => cleanState.selected.has(item.id)).reduce((sum, item) => sum + (item.bytes || 0), 0);
+  }
+  function cleanPage() {
+    const scan = cleanState.scan;
+    const busy = cleanState.scanning || cleanState.busy;
+    const action = `<button class="button secondary" id="scan-clean" ${busy ? 'disabled' : ''}>${cleanState.scanning ? 'Scanning…' : 'Rescan'}</button>`;
+    let body;
+    if (cleanState.scanning && !scan) body = '<div class="device-empty">Measuring junk files…</div>';
+    else if (!scan) body = `<div class="device-empty"><strong>Nothing scanned yet</strong><p>${escape(cleanState.message || 'Click Rescan to see how much junk Nexus can remove.')}</p></div>`;
+    else if (!scan.supported) body = `<div class="device-empty"><strong>Cleaning is not available here</strong><p>${escape(scan.message)}</p></div>`;
+    else {
+      const rows = scan.categories.map(item => {
+        const locked = item.adminOnly && !scan.isAdmin;
+        const result = cleanState.results[item.id];
+        const size = item.bytes === null ? 'No files' : `${formatSize(item.bytes)}${item.files ? ` · ${item.files.toLocaleString()} files` : ''}`;
+        const status = cleanState.current === item.id ? '<span class="badge purple">Cleaning…</span>' : result ? `<span class="badge ${result.ok ? 'green' : 'neutral'}">${result.ok ? (result.bytes ? `Freed ${formatSize(result.bytes)}` : 'Done') : 'Not cleaned'}</span>` : locked ? '<span class="badge neutral">Needs administrator</span>' : '';
+        return `<label class="card clean-row ${locked ? 'locked' : ''}"><input type="checkbox" data-clean="${escape(item.id)}" ${cleanState.selected.has(item.id) && !locked ? 'checked' : ''} ${locked || busy ? 'disabled' : ''}><span class="clean-check" aria-hidden="true"><span class="nav-icon">${icon('check')}</span></span><span class="clean-text"><strong>${escape(item.label)}</strong><small>${escape(result?.message && !result.ok ? result.message : item.description)}${result && result.ok && result.skipped ? ' ' + escape(result.message) : ''}</small></span><span class="clean-size">${escape(size)}${status ? `<br>${status}` : ''}</span></label>`;
+      }).join('');
+      const selected = cleanState.selected.size;
+      const total = formatSize(cleanSelectedBytes());
+      body = `${scan.isAdmin ? '' : notice('Nexus is not running as administrator, so system folders are turned off. The installed Nexus app always starts as administrator.')}<section class="clean-list">${rows}</section>
+        <div class="clean-footer card"><div><strong>${selected ? `${selected} selected · about ${total}` : 'Nothing selected'}</strong><small>Files that Windows or an app is using are skipped, never forced.</small></div><div class="row"><button class="button secondary" id="clean-all" ${busy ? 'disabled' : ''}>Select all</button><button class="button" id="run-clean" ${busy || !selected ? 'disabled' : ''}>${cleanState.busy ? 'Cleaning…' : 'Clean selected'} <span class="nav-icon">${icon('broom')}</span></button></div></div>`;
+    }
+    return heading('Clean', 'Remove temporary files and caches that Windows and apps leave behind.', action) +
+      notice('Nexus only deletes files inside fixed Windows junk folders. Your documents, games, downloads and settings are never touched. Emptying the Recycle Bin cannot be undone.') + body;
+  }
+  async function scanClean() {
+    if (cleanState.scanning || cleanState.busy || !window.aurora?.cleanScan) return;
+    cleanState.scanning = true; cleanState.message = ''; cleanState.results = {};
+    if (state.page === 'clean') render();
+    try {
+      const scan = await window.aurora.cleanScan();
+      cleanState.scan = scan;
+      if (scan?.supported) {
+        cleanState.selected = new Set(scan.categories.filter(item => item.defaultOn && !(item.adminOnly && !scan.isAdmin)).map(item => item.id));
+      }
+    } catch (_) { cleanState.scan = null; cleanState.message = 'The scan could not be completed.'; }
+    finally { cleanState.scanning = false; if (state.page === 'clean') render(); }
+  }
+  async function runClean() {
+    const scan = cleanState.scan;
+    if (!scan || cleanState.busy) return;
+    const ids = scan.categories.filter(item => cleanState.selected.has(item.id) && !(item.adminOnly && !scan.isAdmin)).map(item => item.id);
+    if (!ids.length) return;
+    const withBin = ids.includes('recycle-bin');
+    const ok = await confirmClear('Clean selected junk?', `Nexus will delete about ${formatSize(cleanSelectedBytes())} from ${ids.length} location${ids.length === 1 ? '' : 's'}.${withBin ? ' The Recycle Bin will be emptied permanently.' : ''} Files in use are skipped.`, 'Clean');
+    if (!ok) return;
+    cleanState.busy = true; cleanState.results = {};
+    let freed = 0;
+    for (const id of ids) {
+      cleanState.current = id; if (state.page === 'clean') render();
+      try { const result = await window.aurora.cleanRun(id); cleanState.results[id] = result; if (result?.ok) freed += result.bytes || 0; }
+      catch (_) { cleanState.results[id] = { ok: false, message: 'This could not be cleaned.' }; }
+    }
+    cleanState.current = ''; cleanState.busy = false;
+    toast(freed ? `Cleaned ${formatSize(freed)} of junk.` : 'Clean finished. There was nothing to remove.');
+    if (state.page === 'clean') render();
+  }
+
   function navigate(page) {
     if (!(page in pageTitles)) return;
     if (mouseRunning) stopMouse(false);
@@ -306,7 +377,7 @@
   }
 
   function render() {
-    const pages = { home: homePage, games: gamesPage, mouse: mousePage, keyboard: keyboardPage, controller: controllerPage, devices: devicesPage, tuning: tuningPage, history: historyPage, profiles: profilesPage, settings: settingsPage };
+    const pages = { home: homePage, clean: cleanPage, games: gamesPage, mouse: mousePage, keyboard: keyboardPage, controller: controllerPage, devices: devicesPage, tuning: tuningPage, history: historyPage, profiles: profilesPage, settings: settingsPage };
     const page = $('#page');
     page.innerHTML = pages[state.page]();
     page.classList.remove('enter');
@@ -324,6 +395,7 @@
     }
     if (state.page === 'devices' && !deviceScanBusy && !hasScannedDevices) scanDevices();
     if (state.page === 'tuning') { resetDs4Tune(); ds4TuneLoop(); } else cancelAnimationFrame(ds4TuneFrame);
+    if (state.page === 'clean' && !cleanState.scan && !cleanState.scanning && !cleanState.message) scanClean();
     if (state.page === 'games' && !gameScanBusy && !games.length && !gameScanMessage) scanGames();
     fillIcons();
   }
@@ -567,8 +639,9 @@
     ds4TuneFrame = requestAnimationFrame(ds4TuneLoop);
   }
 
-  async function confirmClear(title, description) {
+  async function confirmClear(title, description, confirmLabel = 'Clear') {
     const dialog = $('#confirmation');
+    $('#confirmation button[value="confirm"]').textContent = confirmLabel;
     $('#confirm-title').textContent = title;
     $('#confirm-description').textContent = description;
     dialog.returnValue = 'cancel';
@@ -644,6 +717,12 @@
     if (button.id === 'start-mouse') startMouse();
     if (button.id === 'stop-mouse') stopMouse(false);
     if (button.id === 'scan-devices') { hasScannedDevices = false; scanDevices(); }
+    if (button.id === 'scan-clean') { scanClean(); return; }
+    if (button.id === 'run-clean') { runClean(); return; }
+    if (button.id === 'clean-all' && cleanState.scan) {
+      cleanState.selected = new Set(cleanState.scan.categories.filter(item => !(item.adminOnly && !cleanState.scan.isAdmin)).map(item => item.id));
+      render(); return;
+    }
     if (button.id === 'scan-games') { games = []; gameScanMessage = ''; scanGames(); }
     if (button.dataset.optimizeGame) {
       const game = games.find(item => item.id === button.dataset.optimizeGame); if (!game) return;
@@ -711,6 +790,10 @@
       state.settings[id] = element.checked;
       $(`#${id}-state`).textContent = element.checked ? 'On' : 'Off';
       applyAppearance(); save(); syncSoundControls();
+    }
+    if (element.dataset && element.dataset.clean) {
+      if (element.checked) cleanState.selected.add(element.dataset.clean); else cleanState.selected.delete(element.dataset.clean);
+      render(); return;
     }
     if (id === 'test-duration') { state.duration = Number(element.value); save(); }
     if (id === 'keyboard-enabled') {
