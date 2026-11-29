@@ -7,6 +7,7 @@
   const storageKey = 'nexus-tools-v11';
   const lastSeenVersionKey = 'nexus-last-seen-version';
   const builtInChangelog = {
+    '1.9.8': ['Made the loading bar itself continuously live instead of only pulsing after completion.', 'Added a nonstop energy wave, moving highlight, flowing gradient colors, glowing head, and breathing track glow across the entire loading line.', 'The live bar continues moving while the rest of the animated splash runs and until the cinematic handoff finishes.'],
     '1.9.7': ['Made the startup loading line fill all the way to the end instead of looping as an indeterminate strip.', 'Kept the entire splash scene alive with a glowing progress head, moving light sweep, pulsing completion state, and continuously animated background.', 'Added a smooth cinematic fade from the completed splash into the main Nexus window.'],
     '1.9.6': ['Rebuilt the startup splash as a cinematic Nexus launch sequence.', 'Added animated neon orbit rings, a moving grid, particles, scan light, layered glow, and staged launch telemetry.', 'The six-second minimum startup timing and main app behavior remain unchanged.'],
     '1.9.5': ['Updated the visible Nexus wording to match the upcoming Game Launcher direction.', 'Replaced FPS profile and backup messaging with simple game-library and launch-ready language.', 'No launcher functionality, updater behavior, or settings behavior was changed in this wording-only update.'],
@@ -99,7 +100,7 @@
   window.aurora?.onUpdateState?.(state => { updateState = state; renderUpdateDialog(); });
   window.aurora?.getUpdateState?.().then(state => { if (state) { updateState = state; renderUpdateDialog(); } }).catch(() => {});
   const pageTitles = { home: 'Home', clean: 'Clean', settings: 'Settings' };
-  let appVersion = '1.9.7';
+  let appVersion = '1.9.8';
   let updateState = { status: 'idle' };
   function changelogEntries(version = appVersion, notes = '') {
     const external = String(notes || '').split(/\n+/).map(item => item.replace(/^[-*•]\s*/, '').trim()).filter(Boolean);
