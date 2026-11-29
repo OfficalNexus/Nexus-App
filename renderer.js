@@ -7,6 +7,7 @@
   const storageKey = 'nexus-tools-v11';
   const lastSeenVersionKey = 'nexus-last-seen-version';
   const builtInChangelog = {
+    '1.9.6': ['Rebuilt the startup splash as a cinematic Nexus launch sequence.', 'Added animated neon orbit rings, a moving grid, particles, scan light, layered glow, and staged launch telemetry.', 'The six-second minimum startup timing and main app behavior remain unchanged.'],
     '1.9.5': ['Updated the visible Nexus wording to match the upcoming Game Launcher direction.', 'Replaced FPS profile and backup messaging with simple game-library and launch-ready language.', 'No launcher functionality, updater behavior, or settings behavior was changed in this wording-only update.'],
     '1.9.4': ['Restored the visible Check for updates button in the toolbar.', 'Manual checks now open a live NVIDIA-style progress panel with percentage, downloaded amount, speed, and remaining time.', 'The existing silent updater backend and verified Install and restart flow remain in place.'],
     '1.9.3': ['Updated the Windows .exe, desktop shortcut, and Start Menu icon with the new Nexus logo.', 'The in-app Nexus interface and splash branding remain unchanged.', 'No updater, game-profile, or Clean-page behavior was changed.'],
@@ -97,7 +98,7 @@
   window.aurora?.onUpdateState?.(state => { updateState = state; renderUpdateDialog(); });
   window.aurora?.getUpdateState?.().then(state => { if (state) { updateState = state; renderUpdateDialog(); } }).catch(() => {});
   const pageTitles = { home: 'Home', clean: 'Clean', settings: 'Settings' };
-  let appVersion = '1.9.4';
+  let appVersion = '1.9.6';
   let updateState = { status: 'idle' };
   function changelogEntries(version = appVersion, notes = '') {
     const external = String(notes || '').split(/\n+/).map(item => item.replace(/^[-*•]\s*/, '').trim()).filter(Boolean);
