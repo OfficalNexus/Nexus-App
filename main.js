@@ -88,6 +88,53 @@ Get-PnpDevice -PresentOnly | ForEach-Object {
 // Use app-owned chrome so the title bar matches the Nexus interface.
 app.setName('Nexus');
 
+let splashWindow = null;
+let startupSplashStartedAt = 0;
+
+function createSplashWindow() {
+  const splash = new BrowserWindow({
+    width: 460,
+    height: 300,
+    minWidth: 460,
+    minHeight: 300,
+    maxWidth: 460,
+    maxHeight: 300,
+    center: true,
+    show: false,
+    frame: false,
+    transparent: false,
+    resizable: false,
+    movable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    backgroundColor: '#0a1022',
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true }
+  });
+  splash.loadFile('splash.html');
+  splash.once('ready-to-show', () => {
+    if (!splash.isDestroyed()) splash.show();
+  });
+  splash.on('closed', () => {
+    if (splashWindow === splash) splashWindow = null;
+  });
+  splashWindow = splash;
+  startupSplashStartedAt = Date.now();
+  return splash;
+}
+
+function finishStartupSplash(win) {
+  const minimumDisplayMs = 900;
+  const closeSplash = () => {
+    if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
+    splashWindow = null;
+  };
+  const wait = Math.max(0, minimumDisplayMs - (Date.now() - startupSplashStartedAt));
+  setTimeout(() => {
+    if (!win.isDestroyed()) win.show();
+    closeSplash();
+  }, wait);
+}
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1220,
@@ -96,6 +143,7 @@ function createWindow() {
     minHeight: 640,
     title: 'Nexus — FPS Game Profiles',
     backgroundColor: '#f7f8fc',
+    show: false,
     autoHideMenuBar: true,
     frame: false,
     titleBarStyle: 'hidden',
@@ -112,6 +160,13 @@ function createWindow() {
   win.webContents.on('will-navigate', event => event.preventDefault());
   win.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   win.loadFile('index.html');
+  win.once('ready-to-show', () => finishStartupSplash(win));
+  win.webContents.on('did-fail-load', () => {
+    if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
+    splashWindow = null;
+    if (!win.isDestroyed()) win.show();
+  });
+  return win;
 }
 
 app.whenReady().then(() => {
@@ -148,6 +203,7 @@ app.whenReady().then(() => {
   ipcMain.handle('games:discover', () => discoverGames());
   ipcMain.handle('games:optimize', (_event, game) => optimizeGame(game));
   ipcMain.handle('games:restore', (_event, game) => restoreGame(game));
+  createSplashWindow();
   createWindow();
   if (app.isPackaged) {
     setTimeout(checkForUpdates, 4000);

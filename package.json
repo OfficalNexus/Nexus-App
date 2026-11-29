@@ -1,6 +1,6 @@
 {
   "name": "nexus-boost",
-  "version": "1.9.0",
+  "version": "1.9.1",
   "description": "Nexus FPS game profile manager",
   "author": "Nexus",
   "repository": "https://github.com/OfficalNexus/Nexus-App",
@@ -20,6 +20,7 @@
     "asar": true,
     "files": [
       "main.js",
+      "splash.html",
       "preload.js",
       "index.html",
       "styles.css",
