@@ -124,14 +124,24 @@ function createSplashWindow() {
 
 function finishStartupSplash(win) {
   const minimumDisplayMs = 6000;
+  const exitAnimationMs = 420;
   const closeSplash = () => {
     if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
     splashWindow = null;
   };
   const wait = Math.max(0, minimumDisplayMs - (Date.now() - startupSplashStartedAt));
   setTimeout(() => {
-    if (!win.isDestroyed()) win.show();
-    closeSplash();
+    if (!splashWindow || splashWindow.isDestroyed()) {
+      if (!win.isDestroyed()) win.show();
+      return;
+    }
+    // Let the bar finish, then fade the complete live scene into the app instead
+    // of cutting the animation off at the six-second minimum.
+    splashWindow.webContents.executeJavaScript("document.querySelector('.splash')?.classList.add('exit')").catch(() => {});
+    setTimeout(() => {
+      if (!win.isDestroyed()) win.show();
+      closeSplash();
+    }, exitAnimationMs);
   }, wait);
 }
 
