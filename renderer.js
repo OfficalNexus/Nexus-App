@@ -7,6 +7,7 @@
   const storageKey = 'nexus-tools-v11';
   const lastSeenVersionKey = 'nexus-last-seen-version';
   const builtInChangelog = {
+    '1.9.3': ['Updated the Windows .exe, desktop shortcut, and Start Menu icon with the new Nexus logo.', 'The in-app Nexus interface and splash branding remain unchanged.', 'No updater, game-profile, or Clean-page behavior was changed.'],
     '1.9.2': ['Added a six-second animated Nexus startup experience with staged loading feedback.', 'Refined the interface with richer card depth, toolbar glass, smoother app handoff, and a subtle Home-page light sweep.', 'Kept the updater, game-profile safety, and Windows junk-file cleaner behavior unchanged.'],
     '1.9.0': ['Added a Clean page with a broom icon for removing Windows junk files.', 'Cleans %TEMP%, Windows Temp, Prefetch, the thumbnail cache, Windows Update downloads, crash dumps, browser caches, the Recycle Bin and the DNS cache.', 'Nexus now asks for administrator access when it opens so system folders can be cleaned.'],
     '1.8.1': ['Added a smooth full-turn animation when the refresh icon is clicked.', 'The refresh motion gives clear feedback while Nexus checks for updates.', 'The green update icon and silent installation behavior remain unchanged.'],
@@ -91,7 +92,7 @@
   window.aurora?.onUpdateState?.(state => { updateState = state; renderUpdateDialog(); });
   window.aurora?.getUpdateState?.().then(state => { if (state) { updateState = state; renderUpdateDialog(); } }).catch(() => {});
   const pageTitles = { home: 'Home', clean: 'Clean', settings: 'Settings' };
-  let appVersion = '1.9.2';
+  let appVersion = '1.9.3';
   let updateState = { status: 'idle' };
   function changelogEntries(version = appVersion, notes = '') {
     const external = String(notes || '').split(/\n+/).map(item => item.replace(/^[-*•]\s*/, '').trim()).filter(Boolean);

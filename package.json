@@ -1,6 +1,6 @@
 {
   "name": "nexus-boost",
-  "version": "1.9.2",
+  "version": "1.9.3",
   "description": "Nexus FPS game profile manager",
   "author": "Nexus",
   "repository": "https://github.com/OfficalNexus/Nexus-App",
@@ -32,7 +32,7 @@
       "package.json"
     ],
     "win": {
-      "icon": "assets/nexus-controller.ico",
+      "icon": "assets/nexus-app-logo.ico",
       "target": [
         {
           "target": "nsis",
