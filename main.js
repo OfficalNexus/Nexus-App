@@ -141,7 +141,7 @@ function createWindow() {
     height: 860,
     minWidth: 900,
     minHeight: 640,
-    title: 'Nexus — FPS Game Profiles',
+    title: 'Nexus — Game Launcher',
     backgroundColor: '#f7f8fc',
     show: false,
     autoHideMenuBar: true,
