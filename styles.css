@@ -93,3 +93,14 @@ main{padding-top:42px}
 @keyframes welcome-sheen{0%,35%{transform:translateX(-40%) rotate(12deg);opacity:0}48%{opacity:.5}70%,100%{transform:translateX(55%) rotate(12deg);opacity:0}}
 @keyframes app-reveal{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
 body.no-motion .welcome:after{animation:none}
+
+/* 1.9.4 updater restoration: visible check action with download telemetry */
+.update-button{min-width:156px;height:34px;justify-content:center;border-radius:9px;padding:7px 12px;font-size:11px;font-weight:700;gap:8px}
+.update-button .update-label{white-space:nowrap}
+.update-button:disabled{cursor:wait;opacity:.68}
+.update-button.has-update{min-width:174px;background:var(--accent-soft)}
+.update-button.has-update .update-download-image{width:18px;height:18px}
+#update-dialog{width:min(430px,calc(100vw - 40px));border-radius:16px;box-shadow:0 24px 80px rgba(24,31,58,.2)}
+#update-dialog .update-progress{height:8px;border-radius:99px;background:color-mix(in srgb,var(--line) 72%,var(--surface));box-shadow:inset 0 1px rgba(0,0,0,.05)}
+#update-dialog .update-progress div{background:linear-gradient(90deg,var(--accent),#6eb8ff);box-shadow:0 0 14px color-mix(in srgb,var(--accent) 38%,transparent)}
+#update-dialog .update-details span{padding:10px 8px;border-radius:9px}

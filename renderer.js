@@ -7,6 +7,7 @@
   const storageKey = 'nexus-tools-v11';
   const lastSeenVersionKey = 'nexus-last-seen-version';
   const builtInChangelog = {
+    '1.9.4': ['Restored the visible Check for updates button in the toolbar.', 'Manual checks now open a live NVIDIA-style progress panel with percentage, downloaded amount, speed, and remaining time.', 'The existing silent updater backend and verified Install and restart flow remain in place.'],
     '1.9.3': ['Updated the Windows .exe, desktop shortcut, and Start Menu icon with the new Nexus logo.', 'The in-app Nexus interface and splash branding remain unchanged.', 'No updater, game-profile, or Clean-page behavior was changed.'],
     '1.9.2': ['Added a six-second animated Nexus startup experience with staged loading feedback.', 'Refined the interface with richer card depth, toolbar glass, smoother app handoff, and a subtle Home-page light sweep.', 'Kept the updater, game-profile safety, and Windows junk-file cleaner behavior unchanged.'],
     '1.9.0': ['Added a Clean page with a broom icon for removing Windows junk files.', 'Cleans %TEMP%, Windows Temp, Prefetch, the thumbnail cache, Windows Update downloads, crash dumps, browser caches, the Recycle Bin and the DNS cache.', 'Nexus now asks for administrator access when it opens so system folders can be cleaned.'],
@@ -82,17 +83,20 @@
       toolbarButton.classList.toggle('has-update', s.status === 'ready');
       const refreshIcon = toolbarButton.querySelector('.update-refresh-icon');
       const downloadImage = toolbarButton.querySelector('.update-download-image');
+      const label = toolbarButton.querySelector('.update-label');
       const ready = s.status === 'ready';
       if (refreshIcon) refreshIcon.hidden = ready;
       if (downloadImage) downloadImage.hidden = !ready;
-      toolbarButton.setAttribute('aria-label', ready ? 'Install update' : 'Check for updates');
-      toolbarButton.title = ready ? 'Install update' : 'Check for updates';
+      if (label) label.textContent = ready ? 'Install and restart' : 'Check for updates';
+      toolbarButton.disabled = s.status === 'checking' || s.status === 'downloading';
+      toolbarButton.setAttribute('aria-label', ready ? 'Install and restart' : 'Check for updates');
+      toolbarButton.title = ready ? 'Install and restart' : 'Check for updates';
     }
   }
   window.aurora?.onUpdateState?.(state => { updateState = state; renderUpdateDialog(); });
   window.aurora?.getUpdateState?.().then(state => { if (state) { updateState = state; renderUpdateDialog(); } }).catch(() => {});
   const pageTitles = { home: 'Home', clean: 'Clean', settings: 'Settings' };
-  let appVersion = '1.9.3';
+  let appVersion = '1.9.4';
   let updateState = { status: 'idle' };
   function changelogEntries(version = appVersion, notes = '') {
     const external = String(notes || '').split(/\n+/).map(item => item.replace(/^[-*•]\s*/, '').trim()).filter(Boolean);
@@ -665,14 +669,8 @@
     if (button.id === 'window-close') { window.aurora?.window?.close(); return; }
     if (button.id === 'update-button') {
       if (updateState.status === 'ready') {
-        updateState = { ...updateState, status: 'installing' };
         renderUpdateDialog();
-        try {
-          await window.aurora?.installUpdate?.();
-        } catch (_) {
-          updateState = { status: 'error' };
-          renderUpdateDialog();
-        }
+        $('#update-dialog')?.showModal();
       } else if (updateState.status !== 'downloading') {
         const refreshIcon = button.querySelector('.update-refresh-icon');
         if (refreshIcon) {
@@ -683,6 +681,7 @@
         }
         updateState = { status: 'checking' };
         renderUpdateDialog();
+        $('#update-dialog')?.showModal();
         const result = await window.aurora?.checkForUpdate?.();
         if (result) { updateState = result; renderUpdateDialog(); }
       }
