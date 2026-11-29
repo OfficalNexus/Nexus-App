@@ -89,6 +89,10 @@
     .wordmark { margin: 0; letter-spacing: .22em; padding-left: .22em; font-size: 25px; font-weight: 850; }
     .subtitle { margin: 7px 0 28px; color: var(--muted); font-size: 10px; font-weight: 800; letter-spacing: .22em; text-transform: uppercase; }
     .status { display: flex; align-items: center; justify-content: center; gap: 9px; color: #d8e1fb; font-size: 12px; font-weight: 650; }
+    .status-message { position: relative; width: 232px; height: 18px; text-align: left; overflow: hidden; }
+    .status-message span { position: absolute; inset: 0; opacity: 0; transform: translateY(5px); animation: status-cycle 6s ease-in-out infinite; }
+    .status-message span:nth-child(2) { animation-delay: 2s; }
+    .status-message span:nth-child(3) { animation-delay: 4s; }
     .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 13px var(--lime); animation: pulse 1.15s ease-in-out infinite; }
     .loader { height: 4px; margin-top: 15px; overflow: hidden; border-radius: 99px; background: rgba(255,255,255,.1); }
     .loader span { display: block; width: 42%; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--cyan), var(--blue), var(--lime)); box-shadow: 0 0 14px rgba(98,216,255,.72); animation: load 1.25s cubic-bezier(.55,.1,.35,1) infinite; }
@@ -97,6 +101,7 @@
     @keyframes ring { 0% { opacity: .55; transform: scale(.92); } 75%, 100% { opacity: 0; transform: scale(1.18); } }
     @keyframes pulse { 50% { opacity: .35; transform: scale(.72); } }
     @keyframes load { 0% { transform: translateX(-115%); } 100% { transform: translateX(275%); } }
+    @keyframes status-cycle { 0%, 6% { opacity: 0; transform: translateY(5px); } 12%, 28% { opacity: 1; transform: none; } 34%, 100% { opacity: 0; transform: translateY(-5px); } }
     @keyframes drift { 50% { transform: translate(35px, 24px) rotate(55deg); } }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
@@ -111,7 +116,7 @@
       </div>
       <h1 class="wordmark">NEXUS</h1>
       <p class="subtitle">FPS Game Profiles</p>
-      <div class="status"><span class="status-dot"></span><span>Preparing your game workspace</span></div>
+      <div class="status"><span class="status-dot"></span><span class="status-message"><span>Preparing your game workspace</span><span>Loading your Nexus profile</span><span>Almost ready — tuning the experience</span></span></div>
       <div class="loader" aria-hidden="true"><span></span></div>
     </section>
   </main>

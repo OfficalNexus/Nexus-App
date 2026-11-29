@@ -123,7 +123,7 @@ function createSplashWindow() {
 }
 
 function finishStartupSplash(win) {
-  const minimumDisplayMs = 900;
+  const minimumDisplayMs = 6000;
   const closeSplash = () => {
     if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
     splashWindow = null;
