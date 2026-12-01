@@ -3,18 +3,12 @@
   const { icon, escape, heading, toggle, notice, empty } = window.UI;
   const $ = selector => document.querySelector(selector);
   const $$ = selector => [...document.querySelectorAll(selector)];
-  const defaults = { sound: true, hoverSound: true, clickSound: true, volume: 20, animations: true, dark: false };
+  const defaults = { sound: true, hoverSound: true, clickSound: true, volume: 20, animations: true, dark: true, accent: 'violet' };
   const storageKey = 'nexus-tools-v11';
   const lastSeenVersionKey = 'nexus-last-seen-version';
   const builtInChangelog = {
-    '1.9.9': ['Added subtle synthesized audio cues that land on loading-bar milestones.', 'Added a soft two-tone click chirp and neon particle burst when the splash is clicked.', 'Audio is generated locally with Web Audio, uses no external files, and never blocks startup if unavailable.'],
-    '1.9.8': ['Made the loading bar itself continuously live instead of only pulsing after completion.', 'Added a nonstop energy wave, moving highlight, flowing gradient colors, glowing head, and breathing track glow across the entire loading line.', 'The live bar continues moving while the rest of the animated splash runs and until the cinematic handoff finishes.'],
-    '1.9.7': ['Made the startup loading line fill all the way to the end instead of looping as an indeterminate strip.', 'Kept the entire splash scene alive with a glowing progress head, moving light sweep, pulsing completion state, and continuously animated background.', 'Added a smooth cinematic fade from the completed splash into the main Nexus window.'],
-    '1.9.6': ['Rebuilt the startup splash as a cinematic Nexus launch sequence.', 'Added animated neon orbit rings, a moving grid, particles, scan light, layered glow, and staged launch telemetry.', 'The six-second minimum startup timing and main app behavior remain unchanged.'],
-    '1.9.5': ['Updated the visible Nexus wording to match the upcoming Game Launcher direction.', 'Replaced FPS profile and backup messaging with simple game-library and launch-ready language.', 'No launcher functionality, updater behavior, or settings behavior was changed in this wording-only update.'],
-    '1.9.4': ['Restored the visible Check for updates button in the toolbar.', 'Manual checks now open a live NVIDIA-style progress panel with percentage, downloaded amount, speed, and remaining time.', 'The existing silent updater backend and verified Install and restart flow remain in place.'],
-    '1.9.3': ['Updated the Windows .exe, desktop shortcut, and Start Menu icon with the new Nexus logo.', 'The in-app Nexus interface and splash branding remain unchanged.', 'No updater, game-profile, or Clean-page behavior was changed.'],
-    '1.9.2': ['Added a six-second animated Nexus startup experience with staged loading feedback.', 'Refined the interface with richer card depth, toolbar glass, smoother app handoff, and a subtle Home-page light sweep.', 'Kept the updater, game-profile safety, and Windows junk-file cleaner behavior unchanged.'],
+    '1.9.9': ['Added subtle synthesized audio cues at loading milestones.', 'Added a soft click chirp and particle burst when the splash is clicked.', 'Audio is generated locally and never blocks startup.'],
+    '2.0.0': ['A completely new look: a midnight theme by default, bundled Chakra Petch and Manrope fonts, and a living ambient background.', 'New Home with an animated Nexus core and live status for updates, permissions and cleaning.', 'The Clean page now has a live gauge that counts up, fills while cleaning and confirms what was freed.', 'Settings gained an accent color picker, springy switches and a sliding sidebar highlight.'],
     '1.9.0': ['Added a Clean page with a broom icon for removing Windows junk files.', 'Cleans %TEMP%, Windows Temp, Prefetch, the thumbnail cache, Windows Update downloads, crash dumps, browser caches, the Recycle Bin and the DNS cache.', 'Nexus now asks for administrator access when it opens so system folders can be cleaned.'],
     '1.8.1': ['Added a smooth full-turn animation when the refresh icon is clicked.', 'The refresh motion gives clear feedback while Nexus checks for updates.', 'The green update icon and silent installation behavior remain unchanged.'],
     '1.8.0': ['Added a soft live-light background with drifting aurora motion.', 'Improved Home and Settings navigation with a sliding page transition and animated active indicator.', 'Added staggered content entrance motion while respecting the animations setting.'],
@@ -88,20 +82,18 @@
       toolbarButton.classList.toggle('has-update', s.status === 'ready');
       const refreshIcon = toolbarButton.querySelector('.update-refresh-icon');
       const downloadImage = toolbarButton.querySelector('.update-download-image');
-      const label = toolbarButton.querySelector('.update-label');
       const ready = s.status === 'ready';
       if (refreshIcon) refreshIcon.hidden = ready;
       if (downloadImage) downloadImage.hidden = !ready;
-      if (label) label.textContent = ready ? 'Install and restart' : 'Check for updates';
-      toolbarButton.disabled = s.status === 'checking' || s.status === 'downloading';
-      toolbarButton.setAttribute('aria-label', ready ? 'Install and restart' : 'Check for updates');
-      toolbarButton.title = ready ? 'Install and restart' : 'Check for updates';
+      toolbarButton.setAttribute('aria-label', ready ? 'Install update' : 'Check for updates');
+      toolbarButton.title = ready ? 'Install update' : 'Check for updates';
     }
   }
-  window.aurora?.onUpdateState?.(state => { updateState = state; renderUpdateDialog(); });
-  window.aurora?.getUpdateState?.().then(state => { if (state) { updateState = state; renderUpdateDialog(); } }).catch(() => {});
+  window.aurora?.onUpdateState?.(next => { updateState = next; renderUpdateDialog(); refreshHomeTiles(); });
+  window.aurora?.getUpdateState?.().then(next => { if (next) { updateState = next; renderUpdateDialog(); refreshHomeTiles(); } }).catch(() => {});
+  window.aurora?.isAdmin?.().then(value => { adminState = Boolean(value); refreshHomeTiles(); }).catch(() => {});
   const pageTitles = { home: 'Home', clean: 'Clean', settings: 'Settings' };
-  let appVersion = '1.9.8';
+  let appVersion = '2.0.0';
   let updateState = { status: 'idle' };
   function changelogEntries(version = appVersion, notes = '') {
     const external = String(notes || '').split(/\n+/).map(item => item.replace(/^[-*•]\s*/, '').trim()).filter(Boolean);
@@ -172,6 +164,7 @@
   function applyAppearance() {
     document.body.classList.toggle('dark', Boolean(state.settings.dark));
     document.body.classList.toggle('no-motion', !state.settings.animations);
+    document.documentElement.dataset.accent = ['violet', 'aqua', 'rose', 'lime', 'amber'].includes(state.settings.accent) ? state.settings.accent : 'violet';
   }
 
   function fillIcons() {
@@ -222,74 +215,190 @@
     } catch (_) { /* Audio must never interrupt a device test. */ }
   }
 
-  let cleanState = { scan: null, scanning: false, busy: false, current: '', selected: new Set(), results: {}, message: '' };
+  let adminState = null;
+  let cleanState = { scan: null, scanning: false, busy: false, current: '', selected: new Set(), results: {}, message: '', done: false, freed: 0, skipped: 0, sessionFreed: 0, progress: 0, shownBytes: 0, shownFrac: 0, barsShown: false };
+  let cleanCountFrame = 0;
+  let renderedPage = '';
+  let enterTimer = 0;
+  const navOrder = ['home', 'clean', 'settings'];
   const formatSize = value => {
     const n = Number(value) || 0;
-    if (n < 1024) return `${n} B`;
+    if (n < 1024) return `${Math.round(n)} B`;
     const units = ['KB', 'MB', 'GB', 'TB'];
     let size = n, unit = -1;
     do { size /= 1024; unit++; } while (size >= 1024 && unit < units.length - 1);
     return `${size >= 100 ? size.toFixed(0) : size.toFixed(1)} ${units[unit]}`;
   };
-  function cleanSelectedBytes() {
-    if (!cleanState.scan) return 0;
-    return cleanState.scan.categories.filter(item => cleanState.selected.has(item.id)).reduce((sum, item) => sum + (item.bytes || 0), 0);
+  const cleanIcons = { 'temp-user': 'folder', 'temp-windows': 'folder', prefetch: 'bolt', thumbnails: 'image', 'windows-update': 'download', 'crash-reports': 'bug', 'browser-cache': 'globe', 'recycle-bin': 'trash', 'dns-cache': 'refresh' };
+  function selectableItems() {
+    const scan = cleanState.scan;
+    return scan && scan.supported ? scan.categories.filter(item => !(item.adminOnly && !scan.isAdmin)) : [];
   }
+  function cleanSelectedBytes() {
+    return selectableItems().filter(item => cleanState.selected.has(item.id)).reduce((sum, item) => sum + (item.bytes || 0), 0);
+  }
+  function cleanPhase() { return cleanState.scanning ? 'scanning' : cleanState.busy ? 'cleaning' : cleanState.done ? 'done' : 'idle'; }
+
   function cleanPage() {
     const scan = cleanState.scan;
-    const busy = cleanState.scanning || cleanState.busy;
-    const action = `<button class="button secondary" id="scan-clean" ${busy ? 'disabled' : ''}>${cleanState.scanning ? 'Scanning…' : 'Rescan'}</button>`;
-    let body;
-    if (cleanState.scanning && !scan) body = '<div class="device-empty">Measuring junk files…</div>';
-    else if (!scan) body = `<div class="device-empty"><strong>Nothing scanned yet</strong><p>${escape(cleanState.message || 'Click Rescan to see how much junk Nexus can remove.')}</p></div>`;
-    else if (!scan.supported) body = `<div class="device-empty"><strong>Cleaning is not available here</strong><p>${escape(scan.message)}</p></div>`;
-    else {
-      const rows = scan.categories.map(item => {
+    const phase = cleanPhase();
+    const busy = phase === 'scanning' || phase === 'cleaning';
+    const ready = Boolean(scan && scan.supported);
+    const selected = selectableItems().filter(item => cleanState.selected.has(item.id));
+    const selectedBytes = cleanSelectedBytes();
+    const totalBytes = ready ? scan.categories.reduce((sum, item) => sum + (item.bytes || 0), 0) : 0;
+    let value = 0, frac = 0, caption = 'ready to clean', title, text;
+    if (!ready && !busy) {
+      title = scan && !scan.supported ? 'Cleaning is not available here' : 'Nothing scanned yet';
+      text = scan && !scan.supported ? scan.message : (cleanState.message || 'Click Rescan to see how much junk Nexus can remove.');
+    } else if (phase === 'scanning') {
+      title = 'Measuring your junk files…'; text = 'This only takes a few seconds. Nothing is deleted yet.'; caption = 'scanning';
+    } else if (phase === 'cleaning') {
+      const item = ready ? scan.categories.find(entry => entry.id === cleanState.current) : null;
+      value = cleanState.freed; frac = cleanState.progress; caption = 'freed so far';
+      title = 'Cleaning…'; text = item ? `Working on ${item.label}.` : 'Finishing up.';
+    } else if (phase === 'done') {
+      value = cleanState.freed; frac = 1; caption = 'freed';
+      title = cleanState.freed ? `Freed ${formatSize(cleanState.freed)}` : 'Already tidy';
+      text = cleanState.skipped ? `${cleanState.skipped} item${cleanState.skipped === 1 ? ' was' : 's were'} in use and left alone.` : (cleanState.freed ? 'Your PC has less junk on it now.' : 'There was nothing to remove from what you selected.');
+    } else {
+      value = selectedBytes; frac = totalBytes ? Math.min(1, selectedBytes / totalBytes) : 0;
+      title = selected.length ? `${formatSize(selectedBytes)} ready to clear` : 'Pick what to clean';
+      text = selected.length ? `${selected.length} location${selected.length === 1 ? '' : 's'} selected. Files that Windows or an app is using are skipped, never forced.` : 'Choose at least one location below.';
+    }
+    const gauge = `<div class="gauge" data-phase="${phase}"><svg viewBox="0 0 140 140" aria-hidden="true"><circle class="ring-bg" cx="70" cy="70" r="60"/><circle class="ring-fg" id="clean-ring" data-frac="${frac}" cx="70" cy="70" r="60" pathLength="1"/></svg><span class="burst"></span><div class="gauge-center"><b id="clean-total" data-value="${value}" ${phase === 'scanning' || (!ready && !busy) ? 'data-blank="1"' : ''}>${escape(formatSize(value))}</b><small>${caption}</small></div></div>`;
+    const runLabel = phase === 'cleaning' ? 'Cleaning…' : 'Clean now';
+    const copy = `<div class="clean-copy"><h2>${escape(title)}</h2><p>${escape(text)}</p><div class="row"><button class="button big ${phase === 'cleaning' ? 'sweeping' : ''}" id="run-clean" ${busy || !selected.length || !ready ? 'disabled' : ''}>${runLabel} <span class="nav-icon">${icon('broom')}</span></button><button class="button secondary big" id="scan-clean" ${busy ? 'disabled' : ''}>${phase === 'scanning' ? 'Scanning…' : 'Rescan'}</button></div></div>`;
+    let grid = '';
+    if (ready) {
+      const maxBytes = Math.max(1, ...scan.categories.map(item => item.bytes || 0));
+      const allOn = selectableItems().every(item => cleanState.selected.has(item.id));
+      const tiles = scan.categories.map(item => {
         const locked = item.adminOnly && !scan.isAdmin;
         const result = cleanState.results[item.id];
-        const size = item.bytes === null ? 'No files' : `${formatSize(item.bytes)}${item.files ? ` · ${item.files.toLocaleString()} files` : ''}`;
-        const status = cleanState.current === item.id ? '<span class="badge purple">Cleaning…</span>' : result ? `<span class="badge ${result.ok ? 'green' : 'neutral'}">${result.ok ? (result.bytes ? `Freed ${formatSize(result.bytes)}` : 'Done') : 'Not cleaned'}</span>` : locked ? '<span class="badge neutral">Needs administrator</span>' : '';
-        return `<label class="card clean-row ${locked ? 'locked' : ''}"><input type="checkbox" data-clean="${escape(item.id)}" ${cleanState.selected.has(item.id) && !locked ? 'checked' : ''} ${locked || busy ? 'disabled' : ''}><span class="clean-check" aria-hidden="true"><span class="nav-icon">${icon('check')}</span></span><span class="clean-text"><strong>${escape(item.label)}</strong><small>${escape(result?.message && !result.ok ? result.message : item.description)}${result && result.ok && result.skipped ? ' ' + escape(result.message) : ''}</small></span><span class="clean-size">${escape(size)}${status ? `<br>${status}` : ''}</span></label>`;
+        const working = cleanState.current === item.id && phase === 'cleaning';
+        const width = item.bytes ? Math.max(3, Math.round(item.bytes / maxBytes * 100)) : 0;
+        const size = item.bytes === null ? 'Instant' : formatSize(item.bytes);
+        const badge = working ? '<span class="badge purple">Cleaning…</span>' : result ? `<span class="badge ${result.ok ? 'green' : 'neutral'}">${result.ok ? (result.bytes ? `Freed ${escape(formatSize(result.bytes))}` : 'Done') : 'Not cleaned'}</span>` : locked ? '<span class="badge neutral">Needs admin</span>' : '';
+        const note = result && !result.ok ? result.message : item.description;
+        const bar = item.bytes === null ? '' : `<span class="tile-bar"><i ${cleanState.barsShown ? `style="width:${width}%"` : `style="width:0" data-w="${width}"`}></i></span>`;
+        return `<label class="tile ${locked ? 'locked' : ''} ${working ? 'working' : ''}"><input type="checkbox" data-clean="${escape(item.id)}" ${cleanState.selected.has(item.id) && !locked ? 'checked' : ''} ${locked || busy ? 'disabled' : ''}><span class="tile-icon">${icon(cleanIcons[item.id] || 'folder')}</span><span class="tile-text"><strong>${escape(item.label)}</strong><small>${escape(note)}</small></span><span class="tile-meta"><b>${escape(size)}</b>${bar}${badge}</span></label>`;
       }).join('');
-      const selected = cleanState.selected.size;
-      const total = formatSize(cleanSelectedBytes());
-      body = `${scan.isAdmin ? '' : notice('Nexus is not running as administrator, so system folders are turned off. The installed Nexus app always starts as administrator.')}<section class="clean-list">${rows}</section>
-        <div class="clean-footer card"><div><strong>${selected ? `${selected} selected · about ${total}` : 'Nothing selected'}</strong><small>Files that Windows or an app is using are skipped, never forced.</small></div><div class="row"><button class="button secondary" id="clean-all" ${busy ? 'disabled' : ''}>Select all</button><button class="button" id="run-clean" ${busy || !selected ? 'disabled' : ''}>${cleanState.busy ? 'Cleaning…' : 'Clean selected'} <span class="nav-icon">${icon('broom')}</span></button></div></div>`;
+      grid = `<div class="clean-bar"><h2>What to clean</h2><button class="link" id="clean-all" ${busy ? 'disabled' : ''}>${allOn ? 'Select none' : 'Select all'}</button></div>${!scan.isAdmin ? notice('Nexus is not running as administrator, so system folders are turned off. The installed Nexus app always starts as administrator.') : ''}<section class="clean-grid">${tiles}</section><p class="clean-foot">Nexus only deletes files inside fixed Windows junk folders. Your documents, games, downloads and settings are never touched. Emptying the Recycle Bin cannot be undone.</p>`;
     }
-    return heading('Clean', 'Remove temporary files and caches that Windows and apps leave behind.', action) +
-      notice('Nexus only deletes files inside fixed Windows junk folders. Your documents, games, downloads and settings are never touched. Emptying the Recycle Bin cannot be undone.') + body;
+    return heading('Clean', 'Remove temporary files and caches that Windows and apps leave behind.') + `<section class="clean-hero">${gauge}${copy}</section>${grid}`;
   }
+
+  function cleanEffects() {
+    const total = $('#clean-total');
+    if (total) {
+      cancelAnimationFrame(cleanCountFrame);
+      const target = Number(total.dataset.value) || 0;
+      const from = cleanState.shownBytes || 0;
+      if (total.dataset.blank) { total.textContent = '—'; cleanState.shownBytes = 0; }
+      else if (from === target || document.body.classList.contains('no-motion')) { total.textContent = formatSize(target); cleanState.shownBytes = target; }
+      else {
+        const start = performance.now();
+        const tick = now => {
+          const t = Math.min(1, (now - start) / 850);
+          const value = from + (target - from) * (1 - Math.pow(1 - t, 3));
+          total.textContent = formatSize(value); cleanState.shownBytes = value;
+          if (t < 1) cleanCountFrame = requestAnimationFrame(tick); else cleanState.shownBytes = target;
+        };
+        total.textContent = formatSize(from);
+        cleanCountFrame = requestAnimationFrame(tick);
+      }
+    }
+    const ring = $('#clean-ring');
+    if (ring) {
+      const frac = Number(ring.dataset.frac) || 0;
+      ring.style.transition = 'none'; ring.style.strokeDashoffset = String(1 - cleanState.shownFrac);
+      void ring.getBoundingClientRect();
+      ring.style.transition = ''; ring.style.strokeDashoffset = String(1 - frac);
+      cleanState.shownFrac = frac;
+    }
+    const bars = $$('.tile-bar i[data-w]');
+    if (bars.length) {
+      requestAnimationFrame(() => requestAnimationFrame(() => bars.forEach(bar => { bar.style.width = `${bar.dataset.w}%`; })));
+      cleanState.barsShown = true;
+    }
+  }
+
   async function scanClean() {
     if (cleanState.scanning || cleanState.busy || !window.aurora?.cleanScan) return;
-    cleanState.scanning = true; cleanState.message = ''; cleanState.results = {};
+    cleanState.scanning = true; cleanState.message = ''; cleanState.results = {}; cleanState.done = false; cleanState.barsShown = false;
     if (state.page === 'clean') render();
     try {
       const scan = await window.aurora.cleanScan();
       cleanState.scan = scan;
       if (scan?.supported) {
+        adminState = Boolean(scan.isAdmin);
         cleanState.selected = new Set(scan.categories.filter(item => item.defaultOn && !(item.adminOnly && !scan.isAdmin)).map(item => item.id));
       }
     } catch (_) { cleanState.scan = null; cleanState.message = 'The scan could not be completed.'; }
-    finally { cleanState.scanning = false; if (state.page === 'clean') render(); }
+    finally { cleanState.scanning = false; if (state.page === 'clean') render(); refreshHomeTiles(); }
   }
+
   async function runClean() {
     const scan = cleanState.scan;
     if (!scan || cleanState.busy) return;
-    const ids = scan.categories.filter(item => cleanState.selected.has(item.id) && !(item.adminOnly && !scan.isAdmin)).map(item => item.id);
+    const ids = selectableItems().filter(item => cleanState.selected.has(item.id)).map(item => item.id);
     if (!ids.length) return;
     const withBin = ids.includes('recycle-bin');
     const ok = await confirmClear('Clean selected junk?', `Nexus will delete about ${formatSize(cleanSelectedBytes())} from ${ids.length} location${ids.length === 1 ? '' : 's'}.${withBin ? ' The Recycle Bin will be emptied permanently.' : ''} Files in use are skipped.`, 'Clean');
     if (!ok) return;
-    cleanState.busy = true; cleanState.results = {};
-    let freed = 0;
-    for (const id of ids) {
+    cleanState.busy = true; cleanState.done = false; cleanState.results = {}; cleanState.freed = 0; cleanState.skipped = 0; cleanState.progress = 0; cleanState.shownBytes = 0;
+    for (let index = 0; index < ids.length; index++) {
+      const id = ids[index];
       cleanState.current = id; if (state.page === 'clean') render();
-      try { const result = await window.aurora.cleanRun(id); cleanState.results[id] = result; if (result?.ok) freed += result.bytes || 0; }
-      catch (_) { cleanState.results[id] = { ok: false, message: 'This could not be cleaned.' }; }
+      let result;
+      try { result = await window.aurora.cleanRun(id); } catch (_) { result = { ok: false, message: 'This could not be cleaned.' }; }
+      cleanState.results[id] = result;
+      if (result?.ok) {
+        cleanState.freed += result.bytes || 0; cleanState.skipped += result.skipped || 0;
+        const item = scan.categories.find(entry => entry.id === id);
+        if (item && item.bytes !== null) { item.bytes = Math.max(0, item.bytes - (result.bytes || 0)); item.files = Math.max(0, (item.files || 0) - (result.files || 0)); }
+      }
+      cleanState.progress = (index + 1) / ids.length;
     }
-    cleanState.current = ''; cleanState.busy = false;
-    toast(freed ? `Cleaned ${formatSize(freed)} of junk.` : 'Clean finished. There was nothing to remove.');
+    cleanState.current = ''; cleanState.busy = false; cleanState.done = true; cleanState.sessionFreed += cleanState.freed;
+    toast(cleanState.freed ? `Cleaned ${formatSize(cleanState.freed)} of junk.` : 'Clean finished. There was nothing to remove.');
     if (state.page === 'clean') render();
+    refreshHomeTiles();
+  }
+
+  // ---- Home ----
+  function hexPoints(radius) {
+    return Array.from({ length: 6 }, (_, k) => { const angle = (-90 + 60 * k) * Math.PI / 180; return `${(radius * Math.cos(angle)).toFixed(2)},${(radius * Math.sin(angle)).toFixed(2)}`; }).join(' ');
+  }
+  function updateSummary() {
+    const s = updateState || {};
+    return { checking: 'Checking…', downloading: `Downloading ${s.percent || 0}%`, ready: 'Update ready', installing: 'Installing…', none: 'Up to date', dev: 'Dev build', error: 'Check failed' }[s.status] || 'Not checked yet';
+  }
+  function homeStats() {
+    return [
+      { id: 'update', icon: 'download', label: 'Updates', value: updateSummary(), good: updateState?.status === 'ready' || updateState?.status === 'none' },
+      { id: 'admin', icon: 'shield', label: 'Permissions', value: adminState === null ? 'Checking…' : adminState ? 'Administrator' : 'Standard', good: adminState === true },
+      { id: 'cleaned', icon: 'broom', label: 'Cleaned this session', value: cleanState.sessionFreed ? formatSize(cleanState.sessionFreed) : 'Nothing yet', good: cleanState.sessionFreed > 0 },
+      { id: 'version', icon: 'tag', label: 'Version', value: `v${appVersion}`, good: false }
+    ];
+  }
+  function refreshHomeTiles() {
+    if (state.page !== 'home') return;
+    homeStats().forEach(stat => {
+      const tile = $(`#stat-${stat.id}`); if (!tile) return;
+      tile.classList.toggle('good', stat.good);
+      const value = tile.querySelector('strong'); if (value && value.textContent !== stat.value) value.textContent = stat.value;
+    });
+  }
+  function homePage() {
+    const core = `<div class="core" id="core" aria-hidden="true"><div class="core-glow"></div><svg class="core-rings" viewBox="-100 -100 200 200"><g class="spin-a"><polygon class="ring-a" pathLength="1" points="${hexPoints(96)}"/>${hexPoints(96).split(' ').map(point => { const [x, y] = point.split(','); return `<circle cx="${x}" cy="${y}" r="2.4"/>`; }).join('')}</g><g class="spin-b"><polygon class="ring-b" pathLength="1" points="${hexPoints(78)}"/></g><g class="spin-c"><polygon class="ring-c" pathLength="1" points="${hexPoints(60)}"/></g></svg><div class="core-mark"><svg viewBox="0 0 32 32"><defs><linearGradient id="core-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--accent)"/><stop offset="1" style="stop-color:var(--accent-2)"/></linearGradient></defs><path d="M16 2.7 27.5 9v14L16 29.3 4.5 23V9L16 2.7Z" fill="url(#core-grad)"/><path d="m10 21V11l12 10V11" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div>`;
+    const stats = homeStats().map(stat => `<div class="stat ${stat.good ? 'good' : ''}" id="stat-${stat.id}"><span class="stat-icon">${icon(stat.icon)}</span><div><small>${stat.label}</small><strong>${escape(stat.value)}</strong></div></div>`).join('');
+    const news = changelogEntries(appVersion).slice(0, 3).map(item => `<div class="whats-new-item"><span class="changelog-check">${icon('check')}</span><span>${escape(item)}</span></div>`).join('');
+    return `<section class="hero" id="hero"><div class="hero-copy"><h1>Your PC, tuned and tidy.</h1><p>Clear out the junk Windows leaves behind in a few clicks. Game profiles are on the way.</p><div class="row"><button class="button big" data-page="clean">Clean my PC <span class="nav-icon">${icon('broom')}</span></button><button class="button secondary big" id="changelog-button">What’s new</button></div></div>${core}</section>
+      <section class="stat-grid">${stats}</section>
+      <section class="home-split"><article class="card"><div class="row space-between"><h2>What’s new</h2><span class="badge purple">Nexus ${escape(appVersion)}</span></div><p class="small-copy">The latest changes in this version.</p><div class="whats-new-list">${news}</div><button class="button secondary" id="home-changelog">View full changelog</button></article>
+      <article class="card"><h2>Built to be safe</h2><div class="safe-list"><div class="safe-item"><span class="nav-icon">${icon('shield')}</span><div><strong>Cleaning stays in junk folders</strong><span>Only fixed Windows temp and cache locations are touched. Your files are not.</span></div></div><div class="safe-item"><span class="nav-icon">${icon('history')}</span><div><strong>Game changes are backed up</strong><span>Settings are saved first, so you can always restore them.</span></div></div><div class="safe-item"><span class="nav-icon">${icon('lock')}</span><div><strong>Private by design</strong><span>Nexus works on your PC and goes online only to check for updates.</span></div></div></div></article></section>`;
   }
 
   function navigate(page) {
@@ -298,6 +407,7 @@
     cancelAnimationFrame(controllerFrame);
     pressedKeys.clear();
     state.page = page;
+    $('#navigation')?.style.setProperty('--i', String(Math.max(0, navOrder.indexOf(page))));
     $$('.nav-button').forEach(button => {
       const selected = button.dataset.page === page;
       button.classList.toggle('active', selected);
@@ -311,12 +421,6 @@
     document.querySelector('.workspace')?.scrollTo(0, 0);
   }
 
-  function homePage() {
-    return heading('Nexus Game Launcher.', 'A simple home for your games and launchers.') +
-      `<section class="welcome"><div><h2>Your games, ready to play</h2><p>Nexus is evolving into a simple home for your game library. Find your games, keep everything organized, and get ready to launch from one place.</p><button class="button" data-page="settings">Open settings <span class="nav-icon">${icon('arrow')}</span></button></div><div class="welcome-symbol"><span class="nav-icon">${icon('profiles')}</span></div></section>
-      ${notice('Nexus is being prepared around simple game discovery and organization. Unsupported games remain detection-only until their launcher experience is ready.')}
-      <section class="card whats-new-home"><div class="row space-between"><div><h2>What’s new</h2><p class="small-copy">The latest changes in Nexus.</p></div><span class="badge purple">Nexus ${escape(appVersion)}</span></div><div class="whats-new-list">${changelogEntries(appVersion).slice(0, 3).map(item => `<div class="whats-new-item"><span class="changelog-check">${icon('check')}</span><span>${escape(item)}</span></div>`).join('')}</div><button class="button secondary" id="home-changelog">View full changelog <span class="nav-icon">${icon('arrow')}</span></button></section>`;
-  }
 
   function iconButtonArrow() { return `<span class="nav-icon">${icon('arrow')}</span>`; }
 
@@ -364,7 +468,7 @@
   }
   function gamesPage() {
     const content = gameScanBusy ? '<div class="device-empty">Looking through installed game libraries…</div>' : gameScanMessage && !games.length ? `<div class="device-empty"><strong>No installed games found</strong><p>${escape(gameScanMessage)}</p></div>` : games.length ? games.map(game => `<article class="card game-card"><div class="game-leading">${icon('profiles')}</div><div class="game-details"><div class="row space-between"><h3>${escape(game.name)}</h3><span class="badge ${game.supported ? 'green' : 'neutral'}">${game.supported ? 'Profile available' : 'Detection only'}</span></div><p>${escape(game.launcher)} · ${escape(game.installPath)}</p><small>${escape(game.profileReason)}</small></div><div class="game-actions"><button class="button ${game.supported ? '' : 'secondary'}" data-optimize-game="${escape(game.id)}" ${!game.supported || gameActionBusy ? 'disabled' : ''}>${gameActionBusy === game.id ? 'Optimizing…' : 'Optimize'}</button><button class="button secondary" data-restore-game="${escape(game.id)}" ${gameActionBusy ? 'disabled' : ''}>Restore</button></div></article>`).join('') : '<div class="device-empty"><strong>No scan performed yet</strong><p>Click Scan games to find installed games without listing normal Windows programs.</p></div>';
-    return heading('Game Library', 'Find installed games and get them ready to launch from one place.', `<button class="button" id="scan-games" ${gameScanBusy ? 'disabled' : ''}>${gameScanBusy ? 'Scanning…' : 'Scan games'} <span class="nav-icon">${icon('arrow')}</span></button>`) + notice('Nexus reads launcher manifests and Windows game entries. It lists games only, never every executable. Game actions remain safe and reversible, with a backup created before any supported change.') + `<section class="game-list">${content}</section>`;
+    return heading('FPS Game Profiles', 'Find installed games and apply a safe, reversible performance profile with one click.', `<button class="button" id="scan-games" ${gameScanBusy ? 'disabled' : ''}>${gameScanBusy ? 'Scanning…' : 'Scan games'} <span class="nav-icon">${icon('arrow')}</span></button>`) + notice('Nexus reads launcher manifests and Windows game entries. It lists games only, never every executable. Optimize is enabled only when Nexus has a verified profile for that game; a backup is created before every change.') + `<section class="game-list">${content}</section>`;
   }
   function historyPage() {
     const action = state.history.length ? `<div class="row"><button class="button secondary" id="export-history"><span class="nav-icon">${icon('download')}</span>Export JSON</button><button class="button secondary" id="clear-history">Clear history</button></div>` : '';
@@ -381,19 +485,27 @@
 
   function settingsPage() {
     const s = state.settings;
+    const accents = [['violet', '#8b7cff', 'Violet'], ['aqua', '#3fd8e8', 'Aqua'], ['rose', '#ff7aa8', 'Rose'], ['lime', '#a6e35f', 'Lime'], ['amber', '#ffb347', 'Amber']];
+    const swatches = accents.map(([key, color, label]) => `<button class="swatch ${s.accent === key ? 'active' : ''}" style="--sw:${color}" data-accent="${key}" role="radio" aria-checked="${s.accent === key}" aria-label="${label}" title="${label}"></button>`).join('');
     return heading('Settings', 'Simple controls. Changes are saved automatically.') +
-      `<div class="settings-width"><section class="card settings-card"><h2>Appearance</h2>${toggle('dark', 'Dark theme', 'Switch between a light and dark interface.', s.dark)}${toggle('animations', 'Subtle animations', 'Gentle page transitions and hover effects. Off makes changes instant.', s.animations)}</section>
-      <section class="card settings-card"><h2>Sound feedback</h2>${toggle('sound', 'Enable sounds', 'The master switch for all interface sounds.', s.sound)}${toggle('hoverSound', 'Hover sounds', 'A soft tone when you move over a button.', s.hoverSound)}${toggle('clickSound', 'Click sounds', 'A small sound when you click a button.', s.clickSound)}<label class="form-label" for="volume">Volume</label><div class="range-row"><input id="volume" type="range" min="0" max="100" value="${s.volume}"><output id="volume-value">${s.volume}%</output><button class="button secondary" id="test-sound" ${s.sound ? '' : 'disabled'}>Test sound</button></div><p class="field-hint">Hover audio begins after your first click. Individual preferences are remembered even when all sounds are off.</p></section>
-      <section class="card settings-card"><h2>About Nexus</h2><p class="small-copy">Version ${appVersion} · Local peripheral tools for Windows 10/11.<br>Real pointer events, keyboard feedback, and gamepad visualization. No device scanning, hardware overclocking, firmware updates, or background services.</p><div class="row" style="margin-top:20px"><button class="button secondary" id="reset-settings">Restore default settings</button></div></section></div>`;
+      `<div class="settings-width"><section class="card settings-card"><h2><span class="sec-icon">${icon('sun')}</span>Appearance</h2>${toggle('dark', 'Dark theme', 'Midnight colors that are easy on the eyes. Off switches to the light theme.', s.dark)}<div class="setting-row static"><span><strong>Accent color</strong><small>The color Nexus uses for buttons, highlights and glows.</small></span><div class="swatches" role="radiogroup" aria-label="Accent color">${swatches}</div></div>${toggle('animations', 'Animations', 'Smooth transitions and the moving background. Off makes everything instant.', s.animations)}</section>
+      <section class="card settings-card"><h2><span class="sec-icon">${icon('sound')}</span>Sound feedback</h2>${toggle('sound', 'Enable sounds', 'The master switch for all interface sounds.', s.sound)}${toggle('hoverSound', 'Hover sounds', 'A soft tone when you move over a button.', s.hoverSound)}${toggle('clickSound', 'Click sounds', 'A small sound when you click a button.', s.clickSound)}<label class="form-label" for="volume">Volume</label><div class="range-row"><input id="volume" type="range" min="0" max="100" value="${s.volume}"><output id="volume-value">${s.volume}%</output><button class="button secondary" id="test-sound" ${s.sound ? '' : 'disabled'}>Test sound</button></div><p class="field-hint">Hover audio begins after your first click. Individual preferences are remembered even when all sounds are off.</p></section>
+      <section class="card settings-card"><h2><span class="sec-icon">${icon('info')}</span>About Nexus</h2><p class="small-copy">Version ${escape(appVersion)} · Game profiles and PC cleaning for Windows 10 and 11.<br>Nexus runs on your PC and goes online only to check for updates.</p><div class="row" style="margin-top:20px"><button class="button secondary" id="reset-settings">Restore default settings</button></div></section></div>`;
   }
 
   function render() {
     const pages = { home: homePage, clean: cleanPage, games: gamesPage, mouse: mousePage, keyboard: keyboardPage, controller: controllerPage, devices: devicesPage, tuning: tuningPage, history: historyPage, profiles: profilesPage, settings: settingsPage };
     const page = $('#page');
+    const pageChanged = state.page !== renderedPage;
+    renderedPage = state.page;
     page.innerHTML = pages[state.page]();
-    page.classList.remove('enter');
-    void page.offsetWidth;
-    page.classList.add('enter');
+    if (pageChanged) {
+      page.classList.remove('enter');
+      void page.offsetWidth;
+      page.classList.add('enter');
+      clearTimeout(enterTimer);
+      enterTimer = setTimeout(() => page.classList.remove('enter'), 1100);
+    }
     if (state.page === 'settings') syncSoundControls();
     if (state.page === 'mouse' && mouseResult) updateMouseMetrics(mouseResult);
     if (state.page === 'controller') {
@@ -409,6 +521,7 @@
     if (state.page === 'clean' && !cleanState.scan && !cleanState.scanning && !cleanState.message) scanClean();
     if (state.page === 'games' && !gameScanBusy && !games.length && !gameScanMessage) scanGames();
     fillIcons();
+    if (state.page === 'clean') cleanEffects();
   }
 
   async function scanDevices() {
@@ -674,8 +787,14 @@
     if (button.id === 'window-close') { window.aurora?.window?.close(); return; }
     if (button.id === 'update-button') {
       if (updateState.status === 'ready') {
+        updateState = { ...updateState, status: 'installing' };
         renderUpdateDialog();
-        $('#update-dialog')?.showModal();
+        try {
+          await window.aurora?.installUpdate?.();
+        } catch (_) {
+          updateState = { status: 'error' };
+          renderUpdateDialog();
+        }
       } else if (updateState.status !== 'downloading') {
         const refreshIcon = button.querySelector('.update-refresh-icon');
         if (refreshIcon) {
@@ -686,7 +805,6 @@
         }
         updateState = { status: 'checking' };
         renderUpdateDialog();
-        $('#update-dialog')?.showModal();
         const result = await window.aurora?.checkForUpdate?.();
         if (result) { updateState = result; renderUpdateDialog(); }
       }
@@ -726,8 +844,14 @@
     if (button.id === 'scan-clean') { scanClean(); return; }
     if (button.id === 'run-clean') { runClean(); return; }
     if (button.id === 'clean-all' && cleanState.scan) {
-      cleanState.selected = new Set(cleanState.scan.categories.filter(item => !(item.adminOnly && !cleanState.scan.isAdmin)).map(item => item.id));
-      render(); return;
+      const items = selectableItems();
+      cleanState.selected = items.every(item => cleanState.selected.has(item.id)) ? new Set() : new Set(items.map(item => item.id));
+      cleanState.done = false; render(); return;
+    }
+    if (button.dataset.accent) {
+      state.settings.accent = button.dataset.accent; applyAppearance(); save();
+      $$('.swatch').forEach(node => { const on = node === button; node.classList.toggle('active', on); node.setAttribute('aria-checked', String(on)); });
+      return;
     }
     if (button.id === 'scan-games') { games = []; gameScanMessage = ''; scanGames(); }
     if (button.dataset.optimizeGame) {
@@ -785,6 +909,15 @@
     const button = event.target.closest('button');
     if (button && !button.disabled && !button.contains(event.relatedTarget)) sound('hover');
   }, { passive: true });
+  document.addEventListener('pointermove', event => {
+    const hero = $('#hero'), core = $('#core');
+    if (!hero || !core || document.body.classList.contains('no-motion')) return;
+    const box = hero.getBoundingClientRect();
+    const inside = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
+    const x = inside ? ((event.clientX - box.left) / box.width) * 2 - 1 : 0;
+    const y = inside ? ((event.clientY - box.top) / box.height) * 2 - 1 : 0;
+    core.style.setProperty('--px', x.toFixed(3)); core.style.setProperty('--py', y.toFixed(3));
+  }, { passive: true });
   document.addEventListener('pointerdown', ripple, { passive: true });
 
   $('#window-drag-area')?.addEventListener('dblclick', () => $('#window-maximize')?.click());
@@ -799,7 +932,7 @@
     }
     if (element.dataset && element.dataset.clean) {
       if (element.checked) cleanState.selected.add(element.dataset.clean); else cleanState.selected.delete(element.dataset.clean);
-      render(); return;
+      cleanState.done = false; render(); return;
     }
     if (id === 'test-duration') { state.duration = Number(element.value); save(); }
     if (id === 'keyboard-enabled') {

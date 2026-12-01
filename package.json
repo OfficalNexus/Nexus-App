@@ -1,7 +1,7 @@
 {
   "name": "nexus-boost",
-  "version": "1.9.9",
-  "description": "Nexus game launcher",
+  "version": "2.0.0",
+  "description": "Nexus FPS game profile manager",
   "author": "Nexus",
   "repository": "https://github.com/OfficalNexus/Nexus-App",
   "main": "main.js",
@@ -30,6 +30,7 @@
       "game-profiles.js",
       "cleaner.js",
       "assets/nexus-update-download.png",
+      "assets/fonts/*",
       "package.json"
     ],
     "win": {

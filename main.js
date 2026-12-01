@@ -135,8 +135,6 @@ function finishStartupSplash(win) {
       if (!win.isDestroyed()) win.show();
       return;
     }
-    // Let the bar finish, then fade the complete live scene into the app instead
-    // of cutting the animation off at the six-second minimum.
     splashWindow.webContents.executeJavaScript("document.querySelector('.splash')?.classList.add('exit')").catch(() => {});
     setTimeout(() => {
       if (!win.isDestroyed()) win.show();
@@ -151,7 +149,7 @@ function createWindow() {
     height: 860,
     minWidth: 900,
     minHeight: 640,
-    title: 'Nexus — Game Launcher',
+    title: 'Nexus — FPS Game Profiles',
     backgroundColor: '#f7f8fc',
     show: false,
     autoHideMenuBar: true,
@@ -207,6 +205,7 @@ app.whenReady().then(() => {
     return true;
   });
   ipcMain.handle('devices:scan', () => scanWindowsDevices());
+  ipcMain.handle('app:is-admin', () => cleaner.isAdmin());
   ipcMain.handle('clean:scan', () => cleaner.scan());
   // The renderer sends only a category id; every path is built inside cleaner.js from a fixed whitelist.
   ipcMain.handle('clean:run', (_event, id) => cleaner.clean(String(id)));

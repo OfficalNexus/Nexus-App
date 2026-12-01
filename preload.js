@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('aurora', {
     return () => ipcRenderer.removeListener('update:state', listener);
   },
   scanDevices: () => ipcRenderer.invoke('devices:scan'),
+  isAdmin: () => ipcRenderer.invoke('app:is-admin'),
   cleanScan: () => ipcRenderer.invoke('clean:scan'),
   cleanRun: id => ipcRenderer.invoke('clean:run', id),
   discoverGames: () => ipcRenderer.invoke('games:discover'),
