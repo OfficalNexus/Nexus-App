@@ -1,6 +1,6 @@
 {
   "name": "nexus-boost",
-  "version": "1.9.8",
+  "version": "1.9.9",
   "description": "Nexus game launcher",
   "author": "Nexus",
   "repository": "https://github.com/OfficalNexus/Nexus-App",
@@ -21,6 +21,7 @@
     "files": [
       "main.js",
       "splash.html",
+      "splash.js",
       "preload.js",
       "index.html",
       "styles.css",

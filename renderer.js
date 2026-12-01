@@ -7,6 +7,7 @@
   const storageKey = 'nexus-tools-v11';
   const lastSeenVersionKey = 'nexus-last-seen-version';
   const builtInChangelog = {
+    '1.9.9': ['Added subtle synthesized audio cues that land on loading-bar milestones.', 'Added a soft two-tone click chirp and neon particle burst when the splash is clicked.', 'Audio is generated locally with Web Audio, uses no external files, and never blocks startup if unavailable.'],
     '1.9.8': ['Made the loading bar itself continuously live instead of only pulsing after completion.', 'Added a nonstop energy wave, moving highlight, flowing gradient colors, glowing head, and breathing track glow across the entire loading line.', 'The live bar continues moving while the rest of the animated splash runs and until the cinematic handoff finishes.'],
     '1.9.7': ['Made the startup loading line fill all the way to the end instead of looping as an indeterminate strip.', 'Kept the entire splash scene alive with a glowing progress head, moving light sweep, pulsing completion state, and continuously animated background.', 'Added a smooth cinematic fade from the completed splash into the main Nexus window.'],
     '1.9.6': ['Rebuilt the startup splash as a cinematic Nexus launch sequence.', 'Added animated neon orbit rings, a moving grid, particles, scan light, layered glow, and staged launch telemetry.', 'The six-second minimum startup timing and main app behavior remain unchanged.'],
