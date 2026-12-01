@@ -8,6 +8,7 @@
   const lastSeenVersionKey = 'nexus-last-seen-version';
   const builtInChangelog = {
     '1.9.9': ['Added subtle synthesized audio cues at loading milestones.', 'Added a soft click chirp and particle burst when the splash is clicked.', 'Audio is generated locally and never blocks startup.'],
+    '2.0.1': ['Maintenance update for the Nexus updater test.', 'No design, cleaner, game-detection, or safety behavior was changed.', 'The Windows installer and updater metadata were refreshed for a reliable update check.'],
     '2.0.0': ['A completely new look: a midnight theme by default, bundled Chakra Petch and Manrope fonts, and a living ambient background.', 'New Home with an animated Nexus core and live status for updates, permissions and cleaning.', 'The Clean page now has a live gauge that counts up, fills while cleaning and confirms what was freed.', 'Settings gained an accent color picker, springy switches and a sliding sidebar highlight.'],
     '1.9.0': ['Added a Clean page with a broom icon for removing Windows junk files.', 'Cleans %TEMP%, Windows Temp, Prefetch, the thumbnail cache, Windows Update downloads, crash dumps, browser caches, the Recycle Bin and the DNS cache.', 'Nexus now asks for administrator access when it opens so system folders can be cleaned.'],
     '1.8.1': ['Added a smooth full-turn animation when the refresh icon is clicked.', 'The refresh motion gives clear feedback while Nexus checks for updates.', 'The green update icon and silent installation behavior remain unchanged.'],
