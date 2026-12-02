@@ -7,6 +7,7 @@
   const storageKey = 'nexus-tools-v11';
   const lastSeenVersionKey = 'nexus-last-seen-version';
   const builtInChangelog = {
+    '2.1.0': ['New startup screen in the Nexus design. Its loading bar follows the real startup steps instead of a timer.', 'The update refresh button now spins while Nexus checks or downloads, and turns once when you are up to date.', 'Nexus now calls itself a Windows Checker in the window title, sidebar and startup screen.'],
     '1.9.9': ['Added subtle synthesized audio cues at loading milestones.', 'Added a soft click chirp and particle burst when the splash is clicked.', 'Audio is generated locally and never blocks startup.'],
     '2.0.2': ['Updated the external Windows app and installer icon with the new Nexus logo.', 'The in-app design and logo remain unchanged.', 'No updater, cleaner, game-detection, or safety behavior was changed.'],
     '2.0.1': ['Maintenance update for the Nexus updater test.', 'No design, cleaner, game-detection, or safety behavior was changed.', 'The Windows installer and updater metadata were refreshed for a reliable update check.'],
@@ -45,6 +46,32 @@
     tuningRate: [300, 500, 1000].includes(stored.tuningRate) ? stored.tuningRate : 500,
     tuningDevice: stored.tuningDevice || ''
   };
+  let updateSpinWanted = false;
+  let updateSpinTimer = 0;
+  function finishUpdateSpin() {
+    clearTimeout(updateSpinTimer);
+    const icon = $('#update-button .update-refresh-icon'), button = $('#update-button');
+    if (icon) icon.classList.remove('is-checking');
+    if (button) { button.classList.remove('is-busy'); button.removeAttribute('aria-busy'); }
+  }
+  // Spins for as long as Nexus is checking, downloading or installing. When the work ends, the icon finishes
+  // its current turn and stops, so a quick "up to date" answer still shows exactly one smooth full rotation.
+  function syncUpdateSpin(status) {
+    const icon = $('#update-button .update-refresh-icon'), button = $('#update-button');
+    if (!icon || !button) return;
+    const busy = status === 'checking' || status === 'downloading' || status === 'installing';
+    updateSpinWanted = busy;
+    if (busy) {
+      clearTimeout(updateSpinTimer);
+      icon.classList.add('is-checking');
+      button.classList.add('is-busy');
+      button.setAttribute('aria-busy', 'true');
+    } else if (icon.classList.contains('is-checking')) {
+      clearTimeout(updateSpinTimer);
+      updateSpinTimer = setTimeout(finishUpdateSpin, 1800); // safety net if animation events never arrive
+    }
+  }
+  $('#update-button .update-refresh-icon')?.addEventListener('animationiteration', () => { if (!updateSpinWanted) finishUpdateSpin(); });
   function renderUpdateDialog() {
     const dialog = $('#update-dialog');
     if (!dialog) return;
@@ -87,15 +114,18 @@
       const ready = s.status === 'ready';
       if (refreshIcon) refreshIcon.hidden = ready;
       if (downloadImage) downloadImage.hidden = !ready;
-      toolbarButton.setAttribute('aria-label', ready ? 'Install update' : 'Check for updates');
-      toolbarButton.title = ready ? 'Install update' : 'Check for updates';
+      const busyLabel = s.status === 'checking' ? 'Checking for updates…' : s.status === 'downloading' ? `Downloading update… ${s.percent || 0}%` : s.status === 'installing' ? 'Installing update…' : '';
+      const label = ready ? 'Install update' : busyLabel || 'Check for updates';
+      toolbarButton.setAttribute('aria-label', label);
+      toolbarButton.title = label;
+      syncUpdateSpin(s.status);
     }
   }
   window.aurora?.onUpdateState?.(next => { updateState = next; renderUpdateDialog(); refreshHomeTiles(); });
   window.aurora?.getUpdateState?.().then(next => { if (next) { updateState = next; renderUpdateDialog(); refreshHomeTiles(); } }).catch(() => {});
   window.aurora?.isAdmin?.().then(value => { adminState = Boolean(value); refreshHomeTiles(); }).catch(() => {});
   const pageTitles = { home: 'Home', clean: 'Clean', settings: 'Settings' };
-  let appVersion = '2.0.0';
+  let appVersion = '2.1.0';
   let updateState = { status: 'idle' };
   function changelogEntries(version = appVersion, notes = '') {
     const external = String(notes || '').split(/\n+/).map(item => item.replace(/^[-*•]\s*/, '').trim()).filter(Boolean);
@@ -798,17 +828,16 @@
           renderUpdateDialog();
         }
       } else if (updateState.status !== 'downloading') {
-        const refreshIcon = button.querySelector('.update-refresh-icon');
-        if (refreshIcon) {
-          refreshIcon.classList.remove('is-refreshing');
-          void refreshIcon.offsetWidth;
-          refreshIcon.classList.add('is-refreshing');
-          window.setTimeout(() => refreshIcon.classList.remove('is-refreshing'), 700);
-        }
         updateState = { status: 'checking' };
         renderUpdateDialog();
         const result = await window.aurora?.checkForUpdate?.();
-        if (result) { updateState = result; renderUpdateDialog(); }
+        if (result) {
+          updateState = result; renderUpdateDialog();
+          if (result.status === 'none') toast('Nexus is up to date.');
+          else if (result.status === 'error') toast('Could not check for updates. Try again later.');
+          else if (result.status === 'dev') toast('Update checks run in the installed app.');
+          else if (result.status === 'downloading' || result.status === 'ready') toast(`Update ${result.version || ''} found.`.replace('  ', ' '));
+        } else { updateState = { status: 'idle' }; renderUpdateDialog(); }
       }
       return;
     }

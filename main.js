@@ -88,28 +88,46 @@ Get-PnpDevice -PresentOnly | ForEach-Object {
 // Use app-owned chrome so the title bar matches the Nexus interface.
 app.setName('Nexus');
 
+// ---- Startup screen ---------------------------------------------------------
+// The loading bar follows real startup steps (interface, permissions, update check). SPLASH_MIN_MS is only a
+// floor so the screen never flashes past; change it here if you want the startup screen shorter or longer.
+const SPLASH_MIN_MS = 6000;
+const SPLASH_EXIT_MS = 420;
+const SPLASH_FAILSAFE_MS = 25000;
 let splashWindow = null;
-let startupSplashStartedAt = 0;
+let splashStartedAt = 0;
+let splashLast = null;
+let startupFinished = false;
+
+function splashProgress(stage, percent, ceiling, label, detail) {
+  splashLast = { stage, percent, ceiling, label, detail, startedAt: splashStartedAt, minMs: SPLASH_MIN_MS, version: app.getVersion() };
+  if (splashWindow && !splashWindow.isDestroyed()) splashWindow.webContents.send('splash:progress', splashLast);
+}
 
 function createSplashWindow() {
   const splash = new BrowserWindow({
-    width: 460,
-    height: 300,
-    minWidth: 460,
-    minHeight: 300,
-    maxWidth: 460,
-    maxHeight: 300,
+    width: 520,
+    height: 340,
     center: true,
     show: false,
     frame: false,
     transparent: false,
     resizable: false,
     movable: false,
+    minimizable: false,
+    maximizable: false,
     skipTaskbar: true,
     alwaysOnTop: true,
-    backgroundColor: '#0a1022',
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true }
+    backgroundColor: '#080a17',
+    webPreferences: {
+      preload: path.join(__dirname, 'splash-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
   });
+  splash.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  splash.webContents.on('will-navigate', event => event.preventDefault());
   splash.loadFile('splash.html');
   splash.once('ready-to-show', () => {
     if (!splash.isDestroyed()) splash.show();
@@ -118,29 +136,58 @@ function createSplashWindow() {
     if (splashWindow === splash) splashWindow = null;
   });
   splashWindow = splash;
-  startupSplashStartedAt = Date.now();
+  splashStartedAt = Date.now();
+  startupFinished = false;
+  splashProgress('start', 6, 30, 'Starting Nexus', 'Getting everything ready');
   return splash;
 }
 
+function withTimeout(task, ms) {
+  return Promise.race([
+    Promise.resolve(task).catch(() => undefined),
+    new Promise(resolve => setTimeout(resolve, ms))
+  ]);
+}
+
+function closeSplash() {
+  if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
+  splashWindow = null;
+}
+
 function finishStartupSplash(win) {
-  const minimumDisplayMs = 6000;
-  const exitAnimationMs = 420;
-  const closeSplash = () => {
-    if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
-    splashWindow = null;
-  };
-  const wait = Math.max(0, minimumDisplayMs - (Date.now() - startupSplashStartedAt));
+  if (startupFinished) return;
+  startupFinished = true;
+  const show = () => { if (!win.isDestroyed()) win.show(); };
+  if (!splashWindow || splashWindow.isDestroyed()) { show(); return; }
+  // Let the bar reach 100% and rest there for a moment before the app opens.
+  const wait = Math.max(0, SPLASH_MIN_MS - (Date.now() - splashStartedAt)) + 450;
   setTimeout(() => {
-    if (!splashWindow || splashWindow.isDestroyed()) {
-      if (!win.isDestroyed()) win.show();
-      return;
-    }
-    splashWindow.webContents.executeJavaScript("document.querySelector('.splash')?.classList.add('exit')").catch(() => {});
-    setTimeout(() => {
-      if (!win.isDestroyed()) win.show();
-      closeSplash();
-    }, exitAnimationMs);
+    if (!splashWindow || splashWindow.isDestroyed()) { show(); return; }
+    splashWindow.webContents.send('splash:exit');
+    setTimeout(() => { show(); closeSplash(); }, SPLASH_EXIT_MS);
   }, wait);
+}
+
+function updateStartupDetail() {
+  const status = updateState.status;
+  if (status === 'none') return 'You are on the latest version';
+  if (status === 'downloading' || status === 'ready') return `Update ${updateState.version || ''} found. Downloading in the background`.replace('  ', ' ');
+  if (status === 'error') return 'Could not reach the update server. Continuing';
+  if (status === 'dev') return 'Update checks are off in development builds';
+  return 'Update check finished';
+}
+
+async function runStartupSequence(win) {
+  try {
+    splashProgress('permissions', 54, 72, 'Checking Windows permissions', 'Making sure Nexus can clean system folders');
+    await withTimeout(cleaner.isAdmin(), 6000);
+    splashProgress('updates', 74, 94, 'Checking for updates', app.isPackaged ? 'Contacting the Nexus update feed' : 'Update checks are off in development builds');
+    await withTimeout(app.isPackaged ? checkForUpdates() : new Promise(resolve => setTimeout(resolve, 500)), 9000);
+    splashProgress('updates', 94, 96, 'Update check complete', updateStartupDetail());
+    await new Promise(resolve => setTimeout(resolve, 350));
+  } catch (_) { /* Startup steps are informational. The app opens either way. */ }
+  splashProgress('ready', 100, 100, 'Ready', 'Opening Nexus');
+  finishStartupSplash(win);
 }
 
 function createWindow() {
@@ -149,8 +196,8 @@ function createWindow() {
     height: 860,
     minWidth: 900,
     minHeight: 640,
-    title: 'Nexus — FPS Game Profiles',
-    backgroundColor: '#f7f8fc',
+    title: 'Nexus — Windows Checker',
+    backgroundColor: '#080a17',
     show: false,
     autoHideMenuBar: true,
     frame: false,
@@ -168,12 +215,18 @@ function createWindow() {
   win.webContents.on('will-navigate', event => event.preventDefault());
   win.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   win.loadFile('index.html');
-  win.once('ready-to-show', () => finishStartupSplash(win));
+  win.webContents.once('did-finish-load', () => {
+    if (!splashWindow || splashWindow.isDestroyed()) { startupFinished = true; if (!win.isDestroyed()) win.show(); return; }
+    splashProgress('interface', 54, 54, 'Interface loaded', 'Fonts, pages and settings are ready');
+    runStartupSequence(win);
+  });
   win.webContents.on('did-fail-load', () => {
-    if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
-    splashWindow = null;
+    startupFinished = true;
+    closeSplash();
     if (!win.isDestroyed()) win.show();
   });
+  // Last resort: never leave anyone stuck on the startup screen.
+  setTimeout(() => finishStartupSplash(win), SPLASH_FAILSAFE_MS);
   return win;
 }
 
@@ -212,12 +265,12 @@ app.whenReady().then(() => {
   ipcMain.handle('games:discover', () => discoverGames());
   ipcMain.handle('games:optimize', (_event, game) => optimizeGame(game));
   ipcMain.handle('games:restore', (_event, game) => restoreGame(game));
+  ipcMain.handle('splash:state', () => splashLast);
   createSplashWindow();
   createWindow();
-  if (app.isPackaged) {
-    setTimeout(checkForUpdates, 4000);
-    setInterval(checkForUpdates, 4 * 60 * 60 * 1000);
-  }
+  splashProgress('interface', 30, 52, 'Loading the interface', 'Fonts, pages and settings');
+  // The first update check now happens during startup. Later checks run quietly in the background.
+  if (app.isPackaged) setInterval(checkForUpdates, 4 * 60 * 60 * 1000);
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

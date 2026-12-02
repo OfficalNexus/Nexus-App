@@ -1,7 +1,7 @@
 {
   "name": "nexus-boost",
-  "version": "2.0.2",
-  "description": "Nexus FPS game profile manager",
+  "version": "2.1.0",
+  "description": "Nexus Windows Checker",
   "author": "Nexus",
   "repository": "https://github.com/OfficalNexus/Nexus-App",
   "main": "main.js",
@@ -22,6 +22,8 @@
       "main.js",
       "splash.html",
       "splash.js",
+      "splash-preload.js",
+      "splash.css",
       "preload.js",
       "index.html",
       "styles.css",

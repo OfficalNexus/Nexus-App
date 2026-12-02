@@ -250,7 +250,8 @@ dialog form{display:block}
 .update-button.has-update{border-color:color-mix(in srgb,var(--good) 55%,transparent);background:color-mix(in srgb,var(--good) 14%,transparent);animation:glow-ring 2.2s ease-in-out infinite}
 @keyframes glow-ring{50%{box-shadow:0 0 0 6px color-mix(in srgb,var(--good) 14%,transparent)}}
 .update-download-image{width:22px;height:22px;object-fit:contain;display:block;animation:nudge 1.8s ease-in-out infinite}@keyframes nudge{50%{transform:translateY(2px)}}
-.update-refresh-icon.is-refreshing{animation:spin .7s var(--ease)}
+.update-refresh-icon.is-checking{animation:spin .85s linear infinite}
+.update-button.is-busy{border-color:color-mix(in srgb,var(--accent) 55%,transparent);color:var(--accent);box-shadow:0 0 0 4px var(--accent-soft)}
 .toast{position:fixed;left:50%;bottom:30px;z-index:20;display:flex;align-items:center;gap:10px;padding:12px 20px 12px 14px;border-radius:99px;background:var(--text);color:var(--bg);font-weight:700;font-size:13px;box-shadow:var(--shadow-lg);opacity:0;pointer-events:none;transform:translate(-50%,24px) scale(.94);transition:opacity .25s,transform .5s var(--spring)}
 .toast.show{opacity:1;transform:translate(-50%,0) scale(1)}.toast .nav-icon{width:22px;height:22px;border-radius:50%;background:var(--good);color:#fff;padding:3px}
 .click-ripple{position:absolute;width:8px;height:8px;border-radius:50%;background:color-mix(in srgb,var(--accent) 38%,transparent);transform:translate(-50%,-50%) scale(0);pointer-events:none;animation:ripple .55s ease-out forwards;z-index:3}
