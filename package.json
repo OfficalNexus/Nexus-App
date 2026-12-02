@@ -1,6 +1,6 @@
 {
   "name": "nexus-boost",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Nexus Windows Checker",
   "author": "Nexus",
   "repository": "https://github.com/OfficalNexus/Nexus-App",
@@ -49,14 +49,23 @@
     },
     "nsis": {
       "artifactName": "Nexus-Setup-${version}.exe",
-      "oneClick": true,
+      "oneClick": false,
       "perMachine": false,
       "allowElevation": false,
+      "allowToChangeInstallationDirectory": true,
+      "installerIcon": "assets/nexus-app-logo.ico",
+      "uninstallerIcon": "assets/nexus-app-logo.ico",
+      "installerHeaderIcon": "assets/nexus-app-logo.ico",
+      "installerSidebar": "build/installerSidebar.bmp",
+      "uninstallerSidebar": "build/uninstallerSidebar.bmp",
+      "installerHeader": "build/installerHeader.bmp",
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Nexus",
       "runAfterFinish": true,
-      "deleteAppDataOnUninstall": false
+      "deleteAppDataOnUninstall": false,
+      "language": "1033",
+      "displayLanguageSelector": false
     },
     "directories": {
       "output": "release-v140-installer"

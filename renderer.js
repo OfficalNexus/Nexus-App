@@ -7,6 +7,7 @@
   const storageKey = 'nexus-tools-v11';
   const lastSeenVersionKey = 'nexus-last-seen-version';
   const builtInChangelog = {
+    '2.2.0': ['New step-by-step installer with a branded welcome screen, install location choice, progress page and a Run Nexus option when it finishes.', 'The right-side scrollbar is replaced by a slim accent-colored one that only appears while you scroll or point at the edge. Pages now use the full width.', 'Updating from an older version still installs silently and keeps your existing install folder.'],
     '2.1.0': ['New startup screen in the Nexus design. Its loading bar follows the real startup steps instead of a timer.', 'The update refresh button now spins while Nexus checks or downloads, and turns once when you are up to date.', 'Nexus now calls itself a Windows Checker in the window title, sidebar and startup screen.'],
     '1.9.9': ['Added subtle synthesized audio cues at loading milestones.', 'Added a soft click chirp and particle burst when the splash is clicked.', 'Audio is generated locally and never blocks startup.'],
     '2.0.2': ['Updated the external Windows app and installer icon with the new Nexus logo.', 'The in-app design and logo remain unchanged.', 'No updater, cleaner, game-detection, or safety behavior was changed.'],
@@ -125,7 +126,7 @@
   window.aurora?.getUpdateState?.().then(next => { if (next) { updateState = next; renderUpdateDialog(); refreshHomeTiles(); } }).catch(() => {});
   window.aurora?.isAdmin?.().then(value => { adminState = Boolean(value); refreshHomeTiles(); }).catch(() => {});
   const pageTitles = { home: 'Home', clean: 'Clean', settings: 'Settings' };
-  let appVersion = '2.1.0';
+  let appVersion = '2.2.0';
   let updateState = { status: 'idle' };
   function changelogEntries(version = appVersion, notes = '') {
     const external = String(notes || '').split(/\n+/).map(item => item.replace(/^[-*•]\s*/, '').trim()).filter(Boolean);
@@ -949,6 +950,58 @@
     const y = inside ? ((event.clientY - box.top) / box.height) * 2 - 1 : 0;
     core.style.setProperty('--px', x.toFixed(3)); core.style.setProperty('--py', y.toFixed(3));
   }, { passive: true });
+  // ---- Slim overlay scrollbar that matches the app (the native one is hidden) ----
+  (() => {
+    const host = $('.workspace'), track = $('#nx-scroll'), thumb = $('#nx-thumb');
+    if (!host || !track || !thumb) return;
+    let hideTimer = 0, drag = null;
+    const update = () => {
+      const range = host.scrollHeight - host.clientHeight;
+      if (range <= 1) { track.classList.add('hidden'); return; }
+      track.classList.remove('hidden');
+      const length = Math.max(40, Math.round(track.clientHeight * (host.clientHeight / host.scrollHeight)));
+      const room = Math.max(0, track.clientHeight - length);
+      thumb.style.height = `${length}px`;
+      thumb.style.transform = `translateY(${(room * (host.scrollTop / range)).toFixed(1)}px)`;
+    };
+    const flash = () => {
+      track.classList.add('active');
+      clearTimeout(hideTimer);
+      hideTimer = setTimeout(() => track.classList.remove('active'), 900);
+    };
+    host.addEventListener('scroll', () => { update(); flash(); }, { passive: true });
+    window.addEventListener('resize', update);
+    if (window.ResizeObserver) { const observer = new ResizeObserver(update); observer.observe(host); const page = $('#page'); if (page) observer.observe(page); }
+    track.addEventListener('wheel', event => { host.scrollBy({ top: event.deltaY }); }, { passive: true });
+    thumb.addEventListener('pointerdown', event => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      try { thumb.setPointerCapture(event.pointerId); } catch (_) { /* Still works without capture. */ }
+      drag = { y: event.clientY, top: host.scrollTop };
+      track.classList.add('dragging');
+    });
+    thumb.addEventListener('pointermove', event => {
+      if (!drag) return;
+      const range = host.scrollHeight - host.clientHeight;
+      const room = Math.max(1, track.clientHeight - thumb.offsetHeight);
+      host.scrollTop = drag.top + (event.clientY - drag.y) * (range / room);
+    });
+    const endDrag = event => {
+      if (!drag) return;
+      drag = null;
+      track.classList.remove('dragging');
+      try { thumb.releasePointerCapture(event.pointerId); } catch (_) { /* Nothing to release. */ }
+      flash();
+    };
+    thumb.addEventListener('pointerup', endDrag);
+    thumb.addEventListener('pointercancel', endDrag);
+    track.addEventListener('pointerdown', event => {
+      if (event.target === thumb || event.button !== 0) return;
+      const box = thumb.getBoundingClientRect();
+      host.scrollBy({ top: (event.clientY < box.top ? -1 : 1) * host.clientHeight * 0.85, behavior: document.body.classList.contains('no-motion') ? 'auto' : 'smooth' });
+    });
+    update();
+  })();
   document.addEventListener('pointerdown', ripple, { passive: true });
 
   $('#window-drag-area')?.addEventListener('dblclick', () => $('#window-maximize')?.click());
