@@ -7,6 +7,7 @@
   const storageKey = 'nexus-tools-v11';
   const lastSeenVersionKey = 'nexus-last-seen-version';
   const builtInChangelog = {
+    '2.3.1': ['Beta channel test update. This small release is published as a prerelease so only clients with Beta updates enabled should receive it.', 'No Health, cleaner, splash, or system behavior changed in this test.'],
     '2.3.0': ['New Health page. It runs 12 read-only checks on drives, Windows Update, antivirus, firewall, system files, drivers, crashes and startup, and shows what needs attention. Nothing on your PC is changed.', 'Beta updates: turn them on in Settings to get new versions first, while they are still being tested.', 'Home now leads with the health check, and shows the result of your last check.'],
     '2.2.0': ['New step-by-step installer with a branded welcome screen, install location choice, progress page and a Run Nexus option when it finishes.', 'The right-side scrollbar is replaced by a slim accent-colored one that only appears while you scroll or point at the edge. Pages now use the full width.', 'Updating from an older version still installs silently and keeps your existing install folder.'],
     '2.1.0': ['New startup screen in the Nexus design. Its loading bar follows the real startup steps instead of a timer.', 'The update refresh button now spins while Nexus checks or downloads, and turns once when you are up to date.', 'Nexus now calls itself a Windows Checker in the window title, sidebar and startup screen.'],
