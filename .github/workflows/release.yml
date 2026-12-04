@@ -1,8 +1,9 @@
 name: Release Nexus
 
-# Push a tag like v1.5.1 (matching package.json "version") and this builds the
-# Windows installer and publishes it as a GitHub Release. Installed copies of
-# Nexus pick it up automatically (electron-updater reads latest.yml from the release).
+# Push a tag like v2.3.0 (it must match package.json "version").
+# This builds the Windows installer and publishes it as a BETA (a GitHub pre-release).
+# Only people who turned on "Beta updates" in Nexus are offered it.
+# When you are happy with it, run the "Promote release to everyone" workflow.
 on:
   push:
     tags: ['v*']
@@ -33,10 +34,48 @@ jobs:
           fi
 
       - run: npm ci
-      - run: node --check main.js && node --check renderer.js && node --check preload.js
+      - run: node --check main.js && node --check renderer.js && node --check preload.js && node --check health.js && node --check update-config.js
 
+      # Signing is optional. With no secrets set this builds an unsigned installer, exactly as before.
+      # See RELEASING.md for how to turn signing on.
       - name: Build installer
-        run: npm run package:installer
+        shell: bash
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_SIGN_ENDPOINT: ${{ vars.AZURE_SIGN_ENDPOINT }}
+          AZURE_SIGN_ACCOUNT: ${{ vars.AZURE_SIGN_ACCOUNT }}
+          AZURE_SIGN_PROFILE: ${{ vars.AZURE_SIGN_PROFILE }}
+          AZURE_SIGN_PUBLISHER: ${{ vars.AZURE_SIGN_PUBLISHER }}
+          CSC_LINK: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          args=""
+          if [ -n "$AZURE_TENANT_ID" ] && [ -n "$AZURE_CLIENT_ID" ] && [ -n "$AZURE_CLIENT_SECRET" ] && [ -n "$AZURE_SIGN_ENDPOINT" ] && [ -n "$AZURE_SIGN_ACCOUNT" ] && [ -n "$AZURE_SIGN_PROFILE" ] && [ -n "$AZURE_SIGN_PUBLISHER" ]; then
+            echo "Signing with Azure Artifact Signing"
+            args="-c.win.azureSignOptions.endpoint=$AZURE_SIGN_ENDPOINT -c.win.azureSignOptions.codeSigningAccountName=$AZURE_SIGN_ACCOUNT -c.win.azureSignOptions.certificateProfileName=$AZURE_SIGN_PROFILE -c.win.azureSignOptions.publisherName=$AZURE_SIGN_PUBLISHER"
+            unset CSC_LINK CSC_KEY_PASSWORD
+            echo "SIGNED=true" >> "$GITHUB_ENV"
+          elif [ -n "$CSC_LINK" ] && [ -n "$CSC_KEY_PASSWORD" ]; then
+            echo "Signing with the certificate file"
+            echo "SIGNED=true" >> "$GITHUB_ENV"
+          else
+            echo "No signing certificate is set up. Building an unsigned installer."
+            unset CSC_LINK CSC_KEY_PASSWORD
+          fi
+          npm run package:installer -- $args
+
+      - name: Check the installer signature
+        if: env.SIGNED == 'true'
+        shell: pwsh
+        run: |
+          $v = node -p "require('./package.json').version"
+          $sig = Get-AuthenticodeSignature "release-v140-installer/Nexus-Setup-$v.exe"
+          Write-Host "Signature status: $($sig.Status)"
+          Write-Host "Signed by: $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne 'Valid') { throw "The installer is not validly signed." }
+
       - name: Create updater manifest
         shell: bash
         run: |
@@ -59,27 +98,18 @@ jobs:
             ''
           ].join('\n'));
           NODE
-      - name: Create or update GitHub release assets
+
+      # The release is created as a pre-release on purpose. That is what makes it beta-only.
+      - name: Publish as a beta (pre-release)
         shell: bash
         run: |
           v=$(node -p "require('./package.json').version")
-          gh release create "v$v" --repo "$GITHUB_REPOSITORY" --title "Nexus $v" --notes "Nexus $v FPS Game Profile Manager" || true
+          hash=$(sha256sum "release-v140-installer/Nexus-Setup-$v.exe" | cut -d' ' -f1)
+          notes=$(printf 'Nexus %s Windows Checker\n\nBeta stage: only people with Beta updates turned on are offered this version. Run the "Promote release to everyone" workflow to roll it out to everyone.\n\nSHA-256 of Nexus-Setup-%s.exe:\n%s\n' "$v" "$v" "$hash")
+          gh release create "v$v" --repo "$GITHUB_REPOSITORY" --title "Nexus $v" --notes "$notes" --prerelease || true
           gh release upload "v$v" --repo "$GITHUB_REPOSITORY" \
             "release-v140-installer/Nexus-Setup-$v.exe" \
             "release-v140-installer/Nexus-Setup-$v.exe.blockmap" \
             "release-v140-installer/latest.yml" --clobber
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      # Keeps the old pre-1.5 updater (which reads update.json from main) working
-      # for anyone still on an old install. New installs ignore this file.
-      - name: Refresh update.json for old installs
-        continue-on-error: true
-        shell: bash
-        run: |
-          node -e "const fs=require('fs');const v=require('./package.json').version;const f='release-v140-installer/Nexus-Setup-'+v+'.exe';fs.writeFileSync('update.json',JSON.stringify({version:v,notes:'Nexus '+v,url:'https://github.com/OfficalNexus/Nexus-App/releases/download/v'+v+'/Nexus-Setup-'+v+'.exe',size:fs.statSync(f).size},null,2)+'\\n')"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add update.json
-          git commit -m "Update manifest for v$(node -p "require('./package.json').version")" || exit 0
-          git push origin HEAD:main

@@ -1,6 +1,6 @@
 {
   "name": "nexus-boost",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Nexus Windows Checker",
   "author": "Nexus",
   "repository": "https://github.com/OfficalNexus/Nexus-App",
@@ -31,6 +31,8 @@
       "renderer.js",
       "game-profiles.js",
       "cleaner.js",
+      "update-config.js",
+      "health.js",
       "assets/nexus-update-download.png",
       "assets/fonts/*",
       "package.json"
@@ -77,7 +79,8 @@
         "repo": "Nexus-App",
         "releaseType": "release"
       }
-    ]
+    ],
+    "copyright": "Copyright (c) 2026 Nexus"
   },
   "dependencies": {
     "electron-updater": "^6.8.11"

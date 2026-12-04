@@ -72,3 +72,31 @@ Add real tuning support only after selecting a specific supported device and met
 - Only the contents of those folders are deleted. Links are never followed, files in use are skipped and counted, and shallow or protected roots (C:\Windows, the user profile, ...) are refused.
 - The Windows build is forced to run as administrator (`requestedExecutionLevel: requireAdministrator` in `package.json`), so Windows shows a UAC prompt each time Nexus opens. Without admin (for example `npm start`), the admin-only options are greyed out.
 - `node test-cleaner.js` tests the deletion and safety logic on any OS. It is not part of the packaged app.
+
+## Design system (2.0.0)
+
+- `styles.css` holds the whole design. Theme tokens live on `body` (Daylight) and `body.dark` (Midnight, the default). Accent colors are set with `html[data-accent=...]` (violet, aqua, rose, lime, amber) and stored in `settings.accent`.
+- Fonts are bundled in `assets/fonts` (Chakra Petch for headings, Manrope for body text, both SIL Open Font License; license files included) and listed in `build.files`.
+- Motion: sliding sidebar highlight, page entrance (plays only when the page changes), animated Home core, Clean gauge, springy switches. `Animations` in Settings and the OS "reduce motion" setting both turn motion off.
+- Pages hidden from the sidebar (devices, tuning, history, profiles, games) only have basic fallback styles.
+
+## Startup screen and update button (2.1.0)
+
+- `splash.html`, `splash.css`, `splash.js` and `splash-preload.js` make the startup screen. It loads `styles.css`, so it always matches the app, and it reads the saved theme, accent, animation and sound settings.
+- The loading bar follows real steps reported by `main.js`: interface loaded, Windows permission check, update check, ready. Text only appears when the bar reaches that step. `SPLASH_MIN_MS` in `main.js` (3500) is a floor so the screen never flashes past. There is also a 25 second failsafe that opens the app if a step hangs.
+- The first update check now runs during startup. Later checks run every 4 hours in the background.
+- The update refresh button spins while Nexus is checking, downloading or installing, and when work ends it finishes its current turn and stops, so a quick "up to date" answer shows exactly one full turn. Manual checks also show a short toast with the result. Logic: `syncUpdateSpin` in `renderer.js`.
+- The app is now called "Windows Checker" in the window title, sidebar and startup screen.
+
+## Installer and scrollbar (2.2.0)
+
+- The Windows installer is now a wizard (`nsis.oneClick: false` in `package.json`): Welcome, Install location, Installing, Finish with a "Run Nexus" checkbox. The artwork is `build/installerSidebar.bmp` (164x314), `build/uninstallerSidebar.bmp` and `build/installerHeader.bmp` (150x57). Wording and install mode are in `build/installer.nsh` (keep that file plain ASCII).
+- It always installs for the current user (`customInstallMode` skips the per-user/per-machine page). In-app updates still run the installer silently into the existing folder.
+- The file name stays `Nexus-Setup-${version}.exe`, so the release workflow and `latest.yml` step do not change.
+- The page scrollbar is a custom overlay (`.nx-scroll` in `index.html`, styles at the end of `styles.css`, controller near the end of `renderer.js`). The native scrollbar is hidden on `.workspace`. It supports dragging, clicking the track and mouse wheel.
+
+## Health page, beta updates and signing (2.3.0)
+
+- `health.js` runs 12 read-only checks. PowerShell only gathers raw facts as JSON. The ok / warn / bad decisions are plain JavaScript, tested by `node test-health.js`. A check that cannot run reports "unknown", never "ok". The window can only ask `health.js` to run, or to open one of a few fixed Windows settings pages (`OPEN_TARGETS`).
+- Beta updates: the choice is stored by the main process in `nexus-config.json` (`update-config.js`) so it is known before the startup update check. It sets `autoUpdater.allowPrerelease`. `release.yml` publishes every new version as a GitHub pre-release, and `promote.yml` makes it public. `node test-updates.js` checks the stable and beta behaviour with the real updater library and simulated GitHub data.
+- Signing is wired into `release.yml` but only runs when secrets exist. See `RELEASING.md`. It has not been run with a real certificate.

@@ -1,0 +1,63 @@
+name: Promote release to everyone
+
+# Run this once a beta release has been tested and is ready for everyone.
+# Actions tab -> "Promote release to everyone" -> Run workflow -> type the tag (for example v2.3.0).
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to promote, for example v2.3.0'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Check the tag and the release files
+        run: |
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "The tag must look like v2.3.0"; exit 1
+          fi
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets,isDraft,isPrerelease > release.json
+          node - <<'NODE'
+          const r = require('./release.json');
+          const names = r.assets.map(a => a.name);
+          const version = process.env.TAG.slice(1);
+          if (r.isDraft) { console.error('This release is still a draft. Publish it first.'); process.exit(1); }
+          for (const need of ['latest.yml', 'Nexus-Setup-' + version + '.exe']) {
+            if (!names.includes(need)) { console.error('The release is missing ' + need); process.exit(1); }
+          }
+          console.log(r.isPrerelease ? 'The release is in the beta stage. Promoting it now.' : 'The release is already public. Continuing anyway.');
+          NODE
+
+      - name: Make it the latest release (everyone gets it)
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest
+
+      # Keeps the very old pre-1.5 updater (which reads update.json from main) working. New installs ignore this file.
+      - name: Refresh update.json for old installs
+        continue-on-error: true
+        run: |
+          node - <<'NODE'
+          const fs = require('fs');
+          const r = require('./release.json');
+          const version = process.env.TAG.slice(1);
+          const exe = r.assets.find(a => a.name === 'Nexus-Setup-' + version + '.exe');
+          const url = 'https://github.com/' + process.env.GITHUB_REPOSITORY + '/releases/download/' + process.env.TAG + '/' + exe.name;
+          fs.writeFileSync('update.json', JSON.stringify({ version, notes: 'Nexus ' + version, url, size: exe.size }, null, 2) + '\n');
+          NODE
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add update.json
+          git commit -m "Update manifest for $TAG" || exit 0
+          git push origin HEAD:main

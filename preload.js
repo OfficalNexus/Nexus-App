@@ -3,6 +3,8 @@ contextBridge.exposeInMainWorld('aurora', {
   version: () => ipcRenderer.invoke('app:version'),
   checkForUpdate: () => ipcRenderer.invoke('app:check-update'),
   getUpdateState: () => ipcRenderer.invoke('app:update-state'),
+  getUpdateConfig: () => ipcRenderer.invoke('updates:get-config'),
+  setBetaUpdates: enabled => ipcRenderer.invoke('updates:set-beta', Boolean(enabled)),
   installUpdate: () => ipcRenderer.invoke('app:install-update'),
   onUpdateState: callback => {
     const listener = (_event, state) => callback(state);
@@ -11,6 +13,14 @@ contextBridge.exposeInMainWorld('aurora', {
   },
   scanDevices: () => ipcRenderer.invoke('devices:scan'),
   isAdmin: () => ipcRenderer.invoke('app:is-admin'),
+  healthList: () => ipcRenderer.invoke('health:list'),
+  healthRun: () => ipcRenderer.invoke('health:run'),
+  healthOpen: key => ipcRenderer.invoke('health:open', String(key)),
+  onHealthProgress: callback => {
+    const listener = (_event, update) => callback(update);
+    ipcRenderer.on('health:progress', listener);
+    return () => ipcRenderer.removeListener('health:progress', listener);
+  },
   cleanScan: () => ipcRenderer.invoke('clean:scan'),
   cleanRun: id => ipcRenderer.invoke('clean:run', id),
   discoverGames: () => ipcRenderer.invoke('games:discover'),

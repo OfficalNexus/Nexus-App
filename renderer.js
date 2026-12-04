@@ -7,6 +7,7 @@
   const storageKey = 'nexus-tools-v11';
   const lastSeenVersionKey = 'nexus-last-seen-version';
   const builtInChangelog = {
+    '2.3.0': ['New Health page. It runs 12 read-only checks on drives, Windows Update, antivirus, firewall, system files, drivers, crashes and startup, and shows what needs attention. Nothing on your PC is changed.', 'Beta updates: turn them on in Settings to get new versions first, while they are still being tested.', 'Home now leads with the health check, and shows the result of your last check.'],
     '2.2.0': ['New step-by-step installer with a branded welcome screen, install location choice, progress page and a Run Nexus option when it finishes.', 'The right-side scrollbar is replaced by a slim accent-colored one that only appears while you scroll or point at the edge. Pages now use the full width.', 'Updating from an older version still installs silently and keeps your existing install folder.'],
     '2.1.0': ['New startup screen in the Nexus design. Its loading bar follows the real startup steps instead of a timer.', 'The update refresh button now spins while Nexus checks or downloads, and turns once when you are up to date.', 'Nexus now calls itself a Windows Checker in the window title, sidebar and startup screen.'],
     '1.9.9': ['Added subtle synthesized audio cues at loading milestones.', 'Added a soft click chirp and particle burst when the splash is clicked.', 'Audio is generated locally and never blocks startup.'],
@@ -125,8 +126,9 @@
   window.aurora?.onUpdateState?.(next => { updateState = next; renderUpdateDialog(); refreshHomeTiles(); });
   window.aurora?.getUpdateState?.().then(next => { if (next) { updateState = next; renderUpdateDialog(); refreshHomeTiles(); } }).catch(() => {});
   window.aurora?.isAdmin?.().then(value => { adminState = Boolean(value); refreshHomeTiles(); }).catch(() => {});
-  const pageTitles = { home: 'Home', clean: 'Clean', settings: 'Settings' };
-  let appVersion = '2.2.0';
+  window.aurora?.getUpdateConfig?.().then(config => { betaUpdates = Boolean(config && config.beta); refreshHomeTiles(); if (state.page === 'settings') render(); }).catch(() => {});
+  const pageTitles = { home: 'Home', health: 'Health', clean: 'Clean', settings: 'Settings' };
+  let appVersion = '2.3.0';
   let updateState = { status: 'idle' };
   function changelogEntries(version = appVersion, notes = '') {
     const external = String(notes || '').split(/\n+/).map(item => item.replace(/^[-*•]\s*/, '').trim()).filter(Boolean);
@@ -249,11 +251,13 @@
   }
 
   let adminState = null;
+  let betaUpdates = false;
+  let healthState = { defs: [], results: {}, started: new Set(), running: false, done: false, loading: false, attempted: false, message: '', shownFrac: 0 };
   let cleanState = { scan: null, scanning: false, busy: false, current: '', selected: new Set(), results: {}, message: '', done: false, freed: 0, skipped: 0, sessionFreed: 0, progress: 0, shownBytes: 0, shownFrac: 0, barsShown: false };
   let cleanCountFrame = 0;
   let renderedPage = '';
   let enterTimer = 0;
-  const navOrder = ['home', 'clean', 'settings'];
+  const navOrder = ['home', 'health', 'clean', 'settings'];
   const formatSize = value => {
     const n = Number(value) || 0;
     if (n < 1024) return `${Math.round(n)} B`;
@@ -400,6 +404,100 @@
     refreshHomeTiles();
   }
 
+  // ---- Health ----
+  const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+  function healthCounts() {
+    const values = Object.values(healthState.results);
+    const count = status => values.filter(item => item.status === status).length;
+    return { total: healthState.defs.length, finished: values.length, ok: count('ok'), info: count('info'), warn: count('warn'), bad: count('bad'), unknown: count('unknown') };
+  }
+  function healthSummary() {
+    if (!healthState.done) return { value: 'Not run yet', good: false };
+    const c = healthCounts();
+    if (c.bad) return { value: plural(c.bad, 'problem', 'problems'), good: false };
+    if (c.warn) return { value: `${c.warn} to review`, good: false };
+    return { value: 'Healthy', good: true };
+  }
+  async function loadHealthDefs() {
+    if (healthState.loading || healthState.attempted || healthState.defs.length || !window.aurora?.healthList) return;
+    healthState.loading = true; healthState.attempted = true;
+    try { const defs = await window.aurora.healthList(); if (Array.isArray(defs)) healthState.defs = defs; } catch (_) { /* The page shows a plain message. */ }
+    healthState.loading = false;
+    if (state.page === 'health') render();
+  }
+  function healthPage() {
+    const s = healthState;
+    const c = healthCounts();
+    const phase = s.running ? 'running' : s.done ? 'done' : 'idle';
+    const tone = phase === 'done' ? (c.bad ? 'bad' : c.warn ? 'warn' : 'ok') : 'ok';
+    let title, text;
+    if (phase === 'idle') {
+      title = 'Check Windows for problems';
+      text = s.message || `Nexus runs ${s.defs.length || 12} read-only checks on your drives, updates, security, drivers and crashes. Nothing on your PC is changed.`;
+    } else if (phase === 'running') {
+      const now = s.defs.filter(item => s.started.has(item.id) && !s.results[item.id]).map(item => item.title.toLowerCase());
+      title = 'Checking Windows…';
+      text = now.length ? `Now checking: ${now.join(', ')}.` : 'Almost done.';
+    } else {
+      title = c.bad ? `${plural(c.bad, 'problem', 'problems')} found` : c.warn ? `${plural(c.warn, 'thing', 'things')} to review` : 'Windows looks healthy';
+      text = `${c.ok + c.info} fine · ${c.warn} to review · ${plural(c.bad, 'problem', 'problems')}${c.unknown ? ` · ${c.unknown} could not be checked` : ''}.`;
+    }
+    const frac = c.total ? c.finished / c.total : 0;
+    const gauge = `<div class="gauge" data-phase="${phase === 'done' ? 'done' : 'idle'}" data-tone="${tone}"><svg viewBox="0 0 140 140" aria-hidden="true"><circle class="ring-bg" cx="70" cy="70" r="60"/><circle class="ring-fg" id="health-ring" data-frac="${frac}" cx="70" cy="70" r="60" pathLength="1"/></svg><span class="burst"></span><div class="gauge-center"><b>${c.finished}/${c.total || 0}</b><small>checks done</small></div></div>`;
+    const copy = `<div class="clean-copy"><h2>${escape(title)}</h2><p>${escape(text)}</p><div class="row"><button class="button big" id="run-health" ${s.running || !s.defs.length ? 'disabled' : ''}>${s.running ? 'Checking…' : s.done ? 'Run again' : 'Run health check'} <span class="nav-icon">${icon('pulse')}</span></button></div></div>`;
+    const order = { bad: 0, warn: 1, unknown: 2, info: 3, ok: 4 };
+    let defs = s.defs.slice();
+    if (phase === 'done') defs.sort((a, b) => (order[s.results[a.id]?.status] ?? 5) - (order[s.results[b.id]?.status] ?? 5));
+    const chips = { ok: icon('check'), warn: icon('alert'), bad: icon('xmark'), info: icon('info'), unknown: icon('info') };
+    const rows = defs.map(item => {
+      const result = s.results[item.id];
+      const working = s.running && s.started.has(item.id) && !result;
+      const status = result ? result.status : working ? 'running' : 'waiting';
+      const chip = status === 'running' ? '<span class="check-spin"></span>' : status === 'waiting' ? '' : chips[status];
+      let action = '';
+      if (result && result.action) {
+        if (result.action.page && pageTitles[result.action.page]) action = `<button class="button secondary small" data-page="${escape(result.action.page)}">${escape(result.action.label)}</button>`;
+        else if (result.action.open) action = `<button class="button secondary small" data-health-open="${escape(result.action.open)}">${escape(result.action.label)}</button>`;
+      }
+      const summary = result ? result.summary : working ? 'Checking…' : 'Waiting';
+      return `<div class="check-row" data-status="${status}"><span class="check-chip">${chip}</span><div class="check-text"><strong>${escape(item.title)}</strong><span>${escape(summary)}</span>${result && result.detail ? `<small>${escape(result.detail)}</small>` : ''}</div>${action}</div>`;
+    }).join('');
+    const list = s.defs.length ? `<section class="check-list">${rows}</section><p class="clean-foot">Health checks only read information from Windows. Nexus never changes settings or files here.</p>` : `<div class="device-empty">${s.loading ? 'Loading checks…' : 'Health checks are not available here.'}</div>`;
+    return heading('Health', 'Check Windows for problems. Nothing on your PC is changed.') + `<section class="clean-hero health-hero">${gauge}${copy}</section>${list}`;
+  }
+  function healthEffects() {
+    const ring = $('#health-ring');
+    if (!ring) return;
+    const frac = Number(ring.dataset.frac) || 0;
+    ring.style.transition = 'none'; ring.style.strokeDashoffset = String(1 - healthState.shownFrac);
+    void ring.getBoundingClientRect();
+    ring.style.transition = ''; ring.style.strokeDashoffset = String(1 - frac);
+    healthState.shownFrac = frac;
+  }
+  async function runHealth() {
+    if (healthState.running || !window.aurora?.healthRun) return;
+    healthState.results = {}; healthState.started = new Set(); healthState.running = true; healthState.done = false; healthState.message = ''; healthState.shownFrac = 0;
+    if (state.page === 'health') render();
+    let outcome = null;
+    try { outcome = await window.aurora.healthRun(); } catch (_) { outcome = null; }
+    if (outcome && outcome.ok && Array.isArray(outcome.results)) {
+      outcome.results.forEach(item => { healthState.results[item.id] = item; });
+      healthState.done = true;
+    } else {
+      healthState.message = outcome && outcome.busy ? 'A health check is already running.' : 'The health check could not finish. Please try again.';
+    }
+    healthState.running = false;
+    if (healthState.done) { const summary = healthSummary(); toast(summary.good ? 'Windows looks healthy.' : `Health check finished: ${summary.value}.`); }
+    if (state.page === 'health') render();
+    refreshHomeTiles();
+  }
+  window.aurora?.onHealthProgress?.(update => {
+    if (!update || !update.id) return;
+    if (update.state === 'running') healthState.started.add(update.id);
+    else if (update.state === 'done' && update.result) healthState.results[update.id] = update.result;
+    if (state.page === 'health' && healthState.running) render();
+  });
+
   // ---- Home ----
   function hexPoints(radius) {
     return Array.from({ length: 6 }, (_, k) => { const angle = (-90 + 60 * k) * Math.PI / 180; return `${(radius * Math.cos(angle)).toFixed(2)},${(radius * Math.sin(angle)).toFixed(2)}`; }).join(' ');
@@ -410,10 +508,10 @@
   }
   function homeStats() {
     return [
-      { id: 'update', icon: 'download', label: 'Updates', value: updateSummary(), good: updateState?.status === 'ready' || updateState?.status === 'none' },
+      { id: 'update', icon: 'download', label: betaUpdates ? 'Updates (beta)' : 'Updates', value: updateSummary(), good: updateState?.status === 'ready' || updateState?.status === 'none' },
       { id: 'admin', icon: 'shield', label: 'Permissions', value: adminState === null ? 'Checking…' : adminState ? 'Administrator' : 'Standard', good: adminState === true },
-      { id: 'cleaned', icon: 'broom', label: 'Cleaned this session', value: cleanState.sessionFreed ? formatSize(cleanState.sessionFreed) : 'Nothing yet', good: cleanState.sessionFreed > 0 },
-      { id: 'version', icon: 'tag', label: 'Version', value: `v${appVersion}`, good: false }
+      { id: 'health', icon: 'pulse', label: 'Last health check', value: healthSummary().value, good: healthSummary().good },
+      { id: 'cleaned', icon: 'broom', label: 'Cleaned this session', value: cleanState.sessionFreed ? formatSize(cleanState.sessionFreed) : 'Nothing yet', good: cleanState.sessionFreed > 0 }
     ];
   }
   function refreshHomeTiles() {
@@ -422,13 +520,14 @@
       const tile = $(`#stat-${stat.id}`); if (!tile) return;
       tile.classList.toggle('good', stat.good);
       const value = tile.querySelector('strong'); if (value && value.textContent !== stat.value) value.textContent = stat.value;
+      const label = tile.querySelector('small'); if (label && label.textContent !== stat.label) label.textContent = stat.label;
     });
   }
   function homePage() {
     const core = `<div class="core" id="core" aria-hidden="true"><div class="core-glow"></div><svg class="core-rings" viewBox="-100 -100 200 200"><g class="spin-a"><polygon class="ring-a" pathLength="1" points="${hexPoints(96)}"/>${hexPoints(96).split(' ').map(point => { const [x, y] = point.split(','); return `<circle cx="${x}" cy="${y}" r="2.4"/>`; }).join('')}</g><g class="spin-b"><polygon class="ring-b" pathLength="1" points="${hexPoints(78)}"/></g><g class="spin-c"><polygon class="ring-c" pathLength="1" points="${hexPoints(60)}"/></g></svg><div class="core-mark"><svg viewBox="0 0 32 32"><defs><linearGradient id="core-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--accent)"/><stop offset="1" style="stop-color:var(--accent-2)"/></linearGradient></defs><path d="M16 2.7 27.5 9v14L16 29.3 4.5 23V9L16 2.7Z" fill="url(#core-grad)"/><path d="m10 21V11l12 10V11" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></div></div>`;
     const stats = homeStats().map(stat => `<div class="stat ${stat.good ? 'good' : ''}" id="stat-${stat.id}"><span class="stat-icon">${icon(stat.icon)}</span><div><small>${stat.label}</small><strong>${escape(stat.value)}</strong></div></div>`).join('');
     const news = changelogEntries(appVersion).slice(0, 3).map(item => `<div class="whats-new-item"><span class="changelog-check">${icon('check')}</span><span>${escape(item)}</span></div>`).join('');
-    return `<section class="hero" id="hero"><div class="hero-copy"><h1>Your PC, tuned and tidy.</h1><p>Clear out the junk Windows leaves behind in a few clicks. Game profiles are on the way.</p><div class="row"><button class="button big" data-page="clean">Clean my PC <span class="nav-icon">${icon('broom')}</span></button><button class="button secondary big" id="changelog-button">What’s new</button></div></div>${core}</section>
+    return `<section class="hero" id="hero"><div class="hero-copy"><h1>Check Windows. Clear the junk.</h1><p>Scan your PC for problems, then clean up what Windows leaves behind. Nothing changes until you say so.</p><div class="row"><button class="button big" data-page="health">Check my PC <span class="nav-icon">${icon('pulse')}</span></button><button class="button secondary big" data-page="clean">Clean my PC <span class="nav-icon">${icon('broom')}</span></button></div></div>${core}</section>
       <section class="stat-grid">${stats}</section>
       <section class="home-split"><article class="card"><div class="row space-between"><h2>What’s new</h2><span class="badge purple">Nexus ${escape(appVersion)}</span></div><p class="small-copy">The latest changes in this version.</p><div class="whats-new-list">${news}</div><button class="button secondary" id="home-changelog">View full changelog</button></article>
       <article class="card"><h2>Built to be safe</h2><div class="safe-list"><div class="safe-item"><span class="nav-icon">${icon('shield')}</span><div><strong>Cleaning stays in junk folders</strong><span>Only fixed Windows temp and cache locations are touched. Your files are not.</span></div></div><div class="safe-item"><span class="nav-icon">${icon('history')}</span><div><strong>Game changes are backed up</strong><span>Settings are saved first, so you can always restore them.</span></div></div><div class="safe-item"><span class="nav-icon">${icon('lock')}</span><div><strong>Private by design</strong><span>Nexus works on your PC and goes online only to check for updates.</span></div></div></div></article></section>`;
@@ -522,12 +621,13 @@
     const swatches = accents.map(([key, color, label]) => `<button class="swatch ${s.accent === key ? 'active' : ''}" style="--sw:${color}" data-accent="${key}" role="radio" aria-checked="${s.accent === key}" aria-label="${label}" title="${label}"></button>`).join('');
     return heading('Settings', 'Simple controls. Changes are saved automatically.') +
       `<div class="settings-width"><section class="card settings-card"><h2><span class="sec-icon">${icon('sun')}</span>Appearance</h2>${toggle('dark', 'Dark theme', 'Midnight colors that are easy on the eyes. Off switches to the light theme.', s.dark)}<div class="setting-row static"><span><strong>Accent color</strong><small>The color Nexus uses for buttons, highlights and glows.</small></span><div class="swatches" role="radiogroup" aria-label="Accent color">${swatches}</div></div>${toggle('animations', 'Animations', 'Smooth transitions and the moving background. Off makes everything instant.', s.animations)}</section>
+      <section class="card settings-card"><h2><span class="sec-icon">${icon('download')}</span>Updates</h2>${toggle('betaUpdates', 'Beta updates', 'Get new versions first, while they are still being tested. Beta versions can have bugs. Turn this off any time to go back to normal releases.', betaUpdates)}<div class="setting-row static"><span><strong>Update channel</strong><small>${betaUpdates ? 'You get beta versions first, then the normal releases.' : 'You get versions after they have been tested in beta.'}</small></span><span class="badge ${betaUpdates ? 'purple' : 'neutral'}">${betaUpdates ? 'Beta' : 'Stable'}</span></div><div class="row" style="margin-top:16px"><button class="button secondary" id="settings-check-updates">Check for updates</button></div></section>
       <section class="card settings-card"><h2><span class="sec-icon">${icon('sound')}</span>Sound feedback</h2>${toggle('sound', 'Enable sounds', 'The master switch for all interface sounds.', s.sound)}${toggle('hoverSound', 'Hover sounds', 'A soft tone when you move over a button.', s.hoverSound)}${toggle('clickSound', 'Click sounds', 'A small sound when you click a button.', s.clickSound)}<label class="form-label" for="volume">Volume</label><div class="range-row"><input id="volume" type="range" min="0" max="100" value="${s.volume}"><output id="volume-value">${s.volume}%</output><button class="button secondary" id="test-sound" ${s.sound ? '' : 'disabled'}>Test sound</button></div><p class="field-hint">Hover audio begins after your first click. Individual preferences are remembered even when all sounds are off.</p></section>
       <section class="card settings-card"><h2><span class="sec-icon">${icon('info')}</span>About Nexus</h2><p class="small-copy">Version ${escape(appVersion)} · Game profiles and PC cleaning for Windows 10 and 11.<br>Nexus runs on your PC and goes online only to check for updates.</p><div class="row" style="margin-top:20px"><button class="button secondary" id="reset-settings">Restore default settings</button></div></section></div>`;
   }
 
   function render() {
-    const pages = { home: homePage, clean: cleanPage, games: gamesPage, mouse: mousePage, keyboard: keyboardPage, controller: controllerPage, devices: devicesPage, tuning: tuningPage, history: historyPage, profiles: profilesPage, settings: settingsPage };
+    const pages = { home: homePage, health: healthPage, clean: cleanPage, games: gamesPage, mouse: mousePage, keyboard: keyboardPage, controller: controllerPage, devices: devicesPage, tuning: tuningPage, history: historyPage, profiles: profilesPage, settings: settingsPage };
     const page = $('#page');
     const pageChanged = state.page !== renderedPage;
     renderedPage = state.page;
@@ -555,6 +655,7 @@
     if (state.page === 'games' && !gameScanBusy && !games.length && !gameScanMessage) scanGames();
     fillIcons();
     if (state.page === 'clean') cleanEffects();
+    if (state.page === 'health') { healthEffects(); loadHealthDefs(); }
   }
 
   async function scanDevices() {
@@ -873,6 +974,9 @@
     if (button.id === 'start-mouse') startMouse();
     if (button.id === 'stop-mouse') stopMouse(false);
     if (button.id === 'scan-devices') { hasScannedDevices = false; scanDevices(); }
+    if (button.id === 'settings-check-updates') { $('#update-button')?.click(); return; }
+    if (button.id === 'run-health') { runHealth(); return; }
+    if (button.dataset.healthOpen) { window.aurora?.healthOpen?.(button.dataset.healthOpen); return; }
     if (button.id === 'scan-clean') { scanClean(); return; }
     if (button.id === 'run-clean') { runClean(); return; }
     if (button.id === 'clean-all' && cleanState.scan) {
@@ -1013,6 +1117,17 @@
       state.settings[id] = element.checked;
       $(`#${id}-state`).textContent = element.checked ? 'On' : 'Off';
       applyAppearance(); save(); syncSoundControls();
+    }
+    if (id === 'betaUpdates' && element.type === 'checkbox') {
+      const wanted = element.checked;
+      element.disabled = true;
+      Promise.resolve(window.aurora?.setBetaUpdates?.(wanted)).then(result => {
+        if (result && result.ok) {
+          betaUpdates = result.beta;
+          toast(result.beta ? 'Beta updates are on. Checking for new versions…' : (result.pending ? 'Beta updates are off. An update that was already found will still install.' : 'Beta updates are off.'));
+        } else { betaUpdates = !wanted; toast('Could not save that setting.'); }
+      }).catch(() => { betaUpdates = !wanted; toast('Could not save that setting.'); }).finally(() => { if (state.page === 'settings') render(); refreshHomeTiles(); });
+      return;
     }
     if (element.dataset && element.dataset.clean) {
       if (element.checked) cleanState.selected.add(element.dataset.clean); else cleanState.selected.delete(element.dataset.clean);

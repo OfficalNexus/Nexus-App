@@ -1,18 +1,20 @@
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const { autoUpdater } = require('electron-updater');
 const { discoverGames, optimizeGame, restoreGame } = require('./game-profiles');
 const cleaner = require('./cleaner');
+const updateConfig = require('./update-config');
+const health = require('./health');
 
 // ---- Auto-update (electron-updater, GitHub Releases) ----------------------
 // Flow: check -> download in the background -> "Install and restart" -> silent
 // per-user install -> Nexus relaunches on the new version.
 autoUpdater.autoDownload = true;
 autoUpdater.autoInstallOnAppQuit = true; // also installs if the user just closes the app
-autoUpdater.allowPrerelease = false;
+autoUpdater.allowPrerelease = false; // turned on only for people who enable Beta updates (see applyUpdateChannel)
 autoUpdater.allowDowngrade = false;
 
 let updateState = { status: 'idle' };
@@ -39,6 +41,14 @@ autoUpdater.on('download-progress', progress => setUpdateState({ ...updateState,
 autoUpdater.on('update-downloaded', info => setUpdateState({ status: 'ready', version: info.version, notes: normalizeNotes(info.releaseNotes), transferred: updateState.total || 0, total: updateState.total || 0, verified: true }));
 autoUpdater.on('update-not-available', () => setUpdateState({ status: 'none' }));
 autoUpdater.on('error', error => setUpdateState({ status: 'error', message: error && error.message ? error.message : 'Update failed' }));
+
+// ---- Beta channel ---------------------------------------------------------
+// New versions are first published on GitHub as a pre-release. People with Beta updates on can see
+// pre-releases, everyone else only sees the latest full release. Promoting the release makes it public.
+let appConfig = { ...updateConfig.DEFAULTS };
+function applyUpdateChannel() {
+  autoUpdater.allowPrerelease = appConfig.betaUpdates === true;
+}
 
 async function checkForUpdates() {
   if (!app.isPackaged) { setUpdateState({ status: 'dev' }); return updateState; }
@@ -251,6 +261,17 @@ app.whenReady().then(() => {
   });
   ipcMain.handle('app:check-update', () => checkForUpdates());
   ipcMain.handle('app:update-state', () => updateState);
+  ipcMain.handle('updates:get-config', () => ({ beta: appConfig.betaUpdates === true }));
+  ipcMain.handle('updates:set-beta', async (_event, enabled) => {
+    const previous = appConfig;
+    appConfig = { ...appConfig, betaUpdates: enabled === true };
+    try { updateConfig.saveConfig(app.getPath('userData'), appConfig); }
+    catch (_) { appConfig = previous; applyUpdateChannel(); return { ok: false, beta: previous.betaUpdates === true }; }
+    applyUpdateChannel();
+    const pending = updateState.status === 'downloading' || updateState.status === 'ready';
+    checkForUpdates().catch(() => {}); // starts right away; progress reaches the window through update:state
+    return { ok: true, beta: appConfig.betaUpdates === true, pending };
+  });
   ipcMain.handle('app:install-update', () => {
     if (updateState.status !== 'ready') return false;
     // isSilent = true (no installer UI), isForceRunAfter = true (relaunch Nexus when done)
@@ -259,12 +280,37 @@ app.whenReady().then(() => {
   });
   ipcMain.handle('devices:scan', () => scanWindowsDevices());
   ipcMain.handle('app:is-admin', () => cleaner.isAdmin());
+  // Health check: read-only. The window can only start it or open one of a few fixed Windows settings pages.
+  let healthRunning = false;
+  ipcMain.handle('health:list', () => health.definitions());
+  ipcMain.handle('health:run', async event => {
+    if (healthRunning) return { ok: false, busy: true };
+    healthRunning = true;
+    try {
+      const results = await health.run(update => { if (!event.sender.isDestroyed()) event.sender.send('health:progress', update); });
+      return { ok: true, results };
+    } catch (_) { return { ok: false }; }
+    finally { healthRunning = false; }
+  });
+  ipcMain.handle('health:open', (_event, key) => {
+    const target = health.OPEN_TARGETS[String(key)];
+    if (!target) return false;
+    try {
+      if (target.uri) { shell.openExternal(target.uri).catch(() => {}); return true; }
+      const child = spawn(target.exe, target.args || [], { detached: true, stdio: 'ignore' });
+      child.on('error', () => {});
+      child.unref();
+      return true;
+    } catch (_) { return false; }
+  });
   ipcMain.handle('clean:scan', () => cleaner.scan());
   // The renderer sends only a category id; every path is built inside cleaner.js from a fixed whitelist.
   ipcMain.handle('clean:run', (_event, id) => cleaner.clean(String(id)));
   ipcMain.handle('games:discover', () => discoverGames());
   ipcMain.handle('games:optimize', (_event, game) => optimizeGame(game));
   ipcMain.handle('games:restore', (_event, game) => restoreGame(game));
+  appConfig = updateConfig.loadConfig(app.getPath('userData'));
+  applyUpdateChannel();
   ipcMain.handle('splash:state', () => splashLast);
   createSplashWindow();
   createWindow();
