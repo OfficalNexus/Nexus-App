@@ -7,7 +7,7 @@
   const storageKey = 'nexus-tools-v11';
   const lastSeenVersionKey = 'nexus-last-seen-version';
   const builtInChangelog = {
-    '2.3.1': ['Beta channel test update. This small release is published as a prerelease so only clients with Beta updates enabled should receive it.', 'No Health, cleaner, splash, or system behavior changed in this test.'],
+    '2.4.0': ['New Startup page. See every app that starts with Windows and turn the ones you do not need on or off, the same way Task Manager does. Nothing is deleted and you can turn any app back on.', 'The Health page now links straight to it when many apps start with Windows.'],
     '2.3.0': ['New Health page. It runs 12 read-only checks on drives, Windows Update, antivirus, firewall, system files, drivers, crashes and startup, and shows what needs attention. Nothing on your PC is changed.', 'Beta updates: turn them on in Settings to get new versions first, while they are still being tested.', 'Home now leads with the health check, and shows the result of your last check.'],
     '2.2.0': ['New step-by-step installer with a branded welcome screen, install location choice, progress page and a Run Nexus option when it finishes.', 'The right-side scrollbar is replaced by a slim accent-colored one that only appears while you scroll or point at the edge. Pages now use the full width.', 'Updating from an older version still installs silently and keeps your existing install folder.'],
     '2.1.0': ['New startup screen in the Nexus design. Its loading bar follows the real startup steps instead of a timer.', 'The update refresh button now spins while Nexus checks or downloads, and turns once when you are up to date.', 'Nexus now calls itself a Windows Checker in the window title, sidebar and startup screen.'],
@@ -128,8 +128,8 @@
   window.aurora?.getUpdateState?.().then(next => { if (next) { updateState = next; renderUpdateDialog(); refreshHomeTiles(); } }).catch(() => {});
   window.aurora?.isAdmin?.().then(value => { adminState = Boolean(value); refreshHomeTiles(); }).catch(() => {});
   window.aurora?.getUpdateConfig?.().then(config => { betaUpdates = Boolean(config && config.beta); refreshHomeTiles(); if (state.page === 'settings') render(); }).catch(() => {});
-  const pageTitles = { home: 'Home', health: 'Health', clean: 'Clean', settings: 'Settings' };
-  let appVersion = '2.3.0';
+  const pageTitles = { home: 'Home', health: 'Health', startup: 'Startup', clean: 'Clean', settings: 'Settings' };
+  let appVersion = '2.4.0';
   let updateState = { status: 'idle' };
   function changelogEntries(version = appVersion, notes = '') {
     const external = String(notes || '').split(/\n+/).map(item => item.replace(/^[-*•]\s*/, '').trim()).filter(Boolean);
@@ -253,12 +253,13 @@
 
   let adminState = null;
   let betaUpdates = false;
+  let startupState = { entries: [], supported: true, loading: false, loaded: false, error: false, message: '', busyId: '', shownFrac: 0 };
   let healthState = { defs: [], results: {}, started: new Set(), running: false, done: false, loading: false, attempted: false, message: '', shownFrac: 0 };
   let cleanState = { scan: null, scanning: false, busy: false, current: '', selected: new Set(), results: {}, message: '', done: false, freed: 0, skipped: 0, sessionFreed: 0, progress: 0, shownBytes: 0, shownFrac: 0, barsShown: false };
   let cleanCountFrame = 0;
   let renderedPage = '';
   let enterTimer = 0;
-  const navOrder = ['home', 'health', 'clean', 'settings'];
+  const navOrder = ['home', 'health', 'startup', 'clean', 'settings'];
   const formatSize = value => {
     const n = Number(value) || 0;
     if (n < 1024) return `${Math.round(n)} B`;
@@ -403,6 +404,70 @@
     toast(cleanState.freed ? `Cleaned ${formatSize(cleanState.freed)} of junk.` : 'Clean finished. There was nothing to remove.');
     if (state.page === 'clean') render();
     refreshHomeTiles();
+  }
+
+  // ---- Startup ----
+  async function loadStartup(force) {
+    if (startupState.loading || !window.aurora?.startupList) return;
+    if (startupState.loaded && !force) return;
+    startupState.loading = true;
+    if (state.page === 'startup') render();
+    let result = null;
+    try { result = await window.aurora.startupList(); } catch (_) { result = null; }
+    startupState.loading = false; startupState.loaded = true;
+    if (result) { startupState.supported = result.supported !== false; startupState.entries = Array.isArray(result.entries) ? result.entries : []; startupState.error = Boolean(result.error); startupState.message = result.message || ''; }
+    else { startupState.error = true; startupState.message = 'Nexus could not read the startup list.'; }
+    if (state.page === 'startup') render();
+  }
+  function startupPage() {
+    const s = startupState;
+    const total = s.entries.length;
+    const on = s.entries.filter(entry => entry.enabled).length;
+    const reading = s.loading && !s.loaded;
+    let title, text;
+    if (reading) { title = 'Reading startup apps…'; text = 'This takes a moment.'; }
+    else if (!s.supported) { title = 'Startup manager is not available here'; text = s.message || 'It works in the Windows build.'; }
+    else if (s.error) { title = 'Could not read the startup list'; text = s.message || 'Please try again.'; }
+    else if (!total) { title = 'No startup apps found'; text = 'Nothing is set to start with Windows in the places Nexus can see.'; }
+    else {
+      title = `${plural(on, 'app starts', 'apps start')} with Windows`;
+      text = on > 20 ? 'That is a lot. Turning off the ones you do not need can make Windows start faster.' : 'Turn off anything you do not need. You can turn it back on at any time.';
+    }
+    const frac = total ? on / total : 0;
+    const gauge = `<div class="gauge" data-phase="idle"><svg viewBox="0 0 140 140" aria-hidden="true"><circle class="ring-bg" cx="70" cy="70" r="60"/><circle class="ring-fg" id="startup-ring" data-frac="${frac}" cx="70" cy="70" r="60" pathLength="1"/></svg><div class="gauge-center"><b>${on}</b><small>of ${total} turned on</small></div></div>`;
+    const copy = `<div class="clean-copy"><h2>${escape(title)}</h2><p>${escape(text)}</p><div class="row"><button class="button secondary big" id="scan-startup" ${s.loading || s.busyId ? 'disabled' : ''}>${s.loading ? 'Reading…' : 'Rescan'}</button></div></div>`;
+    const rows = s.entries.map(entry => {
+      const initial = (entry.name.match(/[A-Za-z0-9]/) || ['?'])[0].toUpperCase();
+      const busy = s.busyId === entry.id;
+      const meta = [entry.publisher, entry.sourceLabel].filter(Boolean).join(' · ');
+      return `<label class="startup-row ${entry.enabled ? '' : 'off'}"><span class="startup-chip">${escape(initial)}</span><span class="startup-text"><strong>${escape(entry.name)}${entry.exists ? '' : '<em class="startup-flag">File not found</em>'}</strong><small>${escape(meta)}</small><code title="${escape(entry.command)}">${escape(entry.path || entry.command)}</code></span><span class="startup-control">${busy ? '<span class="check-spin"></span>' : ''}<span class="toggle-wrapper"><input type="checkbox" data-startup="${escape(entry.id)}" ${entry.enabled ? 'checked' : ''} ${s.busyId ? 'disabled' : ''} aria-label="Start ${escape(entry.name)} with Windows"><span class="toggle-track"></span></span></span></label>`;
+    }).join('');
+    const list = total ? `<section class="startup-list">${rows}</section><p class="clean-foot">Changes apply the next time you sign in to Windows. Nexus only switches apps on or off, like Task Manager does. It never deletes them. Some apps from the Microsoft Store are not shown here.</p>` : '';
+    return heading('Startup', 'Choose which apps start when Windows does.') + `<section class="clean-hero">${gauge}${copy}</section>${list}`;
+  }
+  function startupEffects() {
+    const ring = $('#startup-ring');
+    if (!ring) return;
+    const frac = Number(ring.dataset.frac) || 0;
+    ring.style.transition = 'none'; ring.style.strokeDashoffset = String(1 - startupState.shownFrac);
+    void ring.getBoundingClientRect();
+    ring.style.transition = ''; ring.style.strokeDashoffset = String(1 - frac);
+    startupState.shownFrac = frac;
+  }
+  async function changeStartup(entry, wanted) {
+    if (startupState.busyId) { render(); return; }
+    if (!wanted && entry.sensitive) {
+      const ok = await confirmClear('Turn off a Windows item?', `${entry.name} is part of Windows or your security software. Turning it off is usually not needed.`, 'Turn off');
+      if (!ok) { render(); return; }
+    }
+    startupState.busyId = entry.id; render();
+    let result = null;
+    try { result = await window.aurora.startupSet(entry.id, wanted); } catch (_) { result = null; }
+    startupState.busyId = '';
+    if (result && Array.isArray(result.entries)) startupState.entries = result.entries;
+    if (result && result.ok) toast(wanted ? `${entry.name} will start with Windows.` : `${entry.name} will not start with Windows.`);
+    else toast(result && result.message ? result.message : 'That change could not be made.');
+    render();
   }
 
   // ---- Health ----
@@ -628,7 +693,7 @@
   }
 
   function render() {
-    const pages = { home: homePage, health: healthPage, clean: cleanPage, games: gamesPage, mouse: mousePage, keyboard: keyboardPage, controller: controllerPage, devices: devicesPage, tuning: tuningPage, history: historyPage, profiles: profilesPage, settings: settingsPage };
+    const pages = { home: homePage, health: healthPage, startup: startupPage, clean: cleanPage, games: gamesPage, mouse: mousePage, keyboard: keyboardPage, controller: controllerPage, devices: devicesPage, tuning: tuningPage, history: historyPage, profiles: profilesPage, settings: settingsPage };
     const page = $('#page');
     const pageChanged = state.page !== renderedPage;
     renderedPage = state.page;
@@ -657,6 +722,7 @@
     fillIcons();
     if (state.page === 'clean') cleanEffects();
     if (state.page === 'health') { healthEffects(); loadHealthDefs(); }
+    if (state.page === 'startup') { startupEffects(); loadStartup(false); }
   }
 
   async function scanDevices() {
@@ -977,6 +1043,7 @@
     if (button.id === 'scan-devices') { hasScannedDevices = false; scanDevices(); }
     if (button.id === 'settings-check-updates') { $('#update-button')?.click(); return; }
     if (button.id === 'run-health') { runHealth(); return; }
+    if (button.id === 'scan-startup') { loadStartup(true); return; }
     if (button.dataset.healthOpen) { window.aurora?.healthOpen?.(button.dataset.healthOpen); return; }
     if (button.id === 'scan-clean') { scanClean(); return; }
     if (button.id === 'run-clean') { runClean(); return; }
@@ -1128,6 +1195,11 @@
           toast(result.beta ? 'Beta updates are on. Checking for new versions…' : (result.pending ? 'Beta updates are off. An update that was already found will still install.' : 'Beta updates are off.'));
         } else { betaUpdates = !wanted; toast('Could not save that setting.'); }
       }).catch(() => { betaUpdates = !wanted; toast('Could not save that setting.'); }).finally(() => { if (state.page === 'settings') render(); refreshHomeTiles(); });
+      return;
+    }
+    if (element.dataset && element.dataset.startup) {
+      const entry = startupState.entries.find(item => item.id === element.dataset.startup);
+      if (entry) changeStartup(entry, element.checked); else render();
       return;
     }
     if (element.dataset && element.dataset.clean) {

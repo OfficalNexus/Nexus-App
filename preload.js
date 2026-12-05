@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('aurora', {
   },
   scanDevices: () => ipcRenderer.invoke('devices:scan'),
   isAdmin: () => ipcRenderer.invoke('app:is-admin'),
+  startupList: () => ipcRenderer.invoke('startup:list'),
+  startupSet: (id, enabled) => ipcRenderer.invoke('startup:set', String(id), Boolean(enabled)),
   healthList: () => ipcRenderer.invoke('health:list'),
   healthRun: () => ipcRenderer.invoke('health:run'),
   healthOpen: key => ipcRenderer.invoke('health:open', String(key)),

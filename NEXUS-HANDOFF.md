@@ -100,3 +100,12 @@ Add real tuning support only after selecting a specific supported device and met
 - `health.js` runs 12 read-only checks. PowerShell only gathers raw facts as JSON. The ok / warn / bad decisions are plain JavaScript, tested by `node test-health.js`. A check that cannot run reports "unknown", never "ok". The window can only ask `health.js` to run, or to open one of a few fixed Windows settings pages (`OPEN_TARGETS`).
 - Beta updates: the choice is stored by the main process in `nexus-config.json` (`update-config.js`) so it is known before the startup update check. It sets `autoUpdater.allowPrerelease`. `release.yml` publishes every new version as a GitHub pre-release, and `promote.yml` makes it public. `node test-updates.js` checks the stable and beta behaviour with the real updater library and simulated GitHub data.
 - Signing is wired into `release.yml` but only runs when secrets exist. See `RELEASING.md`. It has not been run with a real certificate.
+
+## Startup manager (2.4.0)
+
+- `startup.js` lists the apps that start with Windows (the three Run registry keys and the two Startup folders) and turns them on or off the same way Task Manager does, by changing the flag under `Explorer\StartupApproved`. It never deletes an app or its Run entry. Turning an app off writes the flag for the current user; turning it back on also clears a machine-wide "off" flag if one exists.
+- The window only sends an entry id. `startup.js` only accepts ids from its own latest scan, and the registry name always comes from that scan. The name travels into PowerShell as base64 JSON, never as script text.
+- Items under the Windows folder, and Windows Security or Defender items, are marked `sensitive`, and the window asks before turning them off.
+- The Health page's "Startup apps" check uses the same list, so its count always matches this page.
+- Limits: apps installed from the Microsoft Store are not listed. If Windows is run with a different administrator account than the signed-in user, the "Your account" entries belong to that administrator account. The registry reads and writes have only been run on simulated data, not on real Windows.
+- `node test-startup.js` tests the list handling, and also the PowerShell scripts if `pwsh` is installed.

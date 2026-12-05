@@ -8,6 +8,7 @@ const { discoverGames, optimizeGame, restoreGame } = require('./game-profiles');
 const cleaner = require('./cleaner');
 const updateConfig = require('./update-config');
 const health = require('./health');
+const startup = require('./startup');
 
 // ---- Auto-update (electron-updater, GitHub Releases) ----------------------
 // Flow: check -> download in the background -> "Install and restart" -> silent
@@ -303,6 +304,8 @@ app.whenReady().then(() => {
       return true;
     } catch (_) { return false; }
   });
+  ipcMain.handle('startup:list', () => startup.list());
+  ipcMain.handle('startup:set', (_event, id, enabled) => startup.setEnabled(String(id), enabled === true));
   ipcMain.handle('clean:scan', () => cleaner.scan());
   // The renderer sends only a category id; every path is built inside cleaner.js from a fixed whitelist.
   ipcMain.handle('clean:run', (_event, id) => cleaner.clean(String(id)));
