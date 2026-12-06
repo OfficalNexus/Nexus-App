@@ -91,24 +91,34 @@ const is = (r, status) => assert.strictEqual(r.status, status, `expected ${statu
   is(e.evalJunk(100 * 1024 * 1024), 'ok'); is(e.evalJunk(3 * GB), 'warn'); is(e.evalJunk(undefined), 'unknown');
   assert.strictEqual(e.evalJunk(3 * GB).action.page, 'clean');
 
+  // App updates
+  is(e.evalAppUpdates({ consent: false }), 'info');
+  assert.strictEqual(e.evalAppUpdates({ consent: false }).action.page, 'apps');
+  is(e.evalAppUpdates({ consent: true, count: 0 }), 'ok');
+  is(e.evalAppUpdates({ consent: true, count: 3 }), 'info');
+  is(e.evalAppUpdates({ consent: true, count: 12 }), 'warn');
+  is(e.evalAppUpdates({ consent: true, count: undefined }), 'unknown');
+  assert.ok(/1 app has/.test(e.evalAppUpdates({ consent: true, count: 1 }).summary));
+
   // Plumbing
   const defs = health.definitions();
-  assert.strictEqual(defs.length, 12);
-  assert.strictEqual(new Set(defs.map(d => d.id)).size, 12, 'ids are unique');
+  assert.strictEqual(defs.length, 13);
+  assert.strictEqual(new Set(defs.map(d => d.id)).size, 13, 'ids are unique');
   for (const target of Object.values(health.OPEN_TARGETS)) assert.ok(target.uri || target.exe);
   // Every "open" action used by a decision must be a known, fixed target.
-  const actions = [e.evalDiskSpace([{ name: 'C:', size: 500 * GB, free: 3 * GB }]), e.evalUpdates([], NOW), e.evalSecurity({ products: [], defender: { service: true, realTime: false } }), e.evalFirewall([{ name: 'x', enabled: false }]), e.evalDrivers([{ name: 'a', code: 28 }]), e.evalStartup(30)].map(r => r.action).filter(a => a && a.open);
+  const actions = [e.evalDiskSpace([{ name: 'C:', size: 500 * GB, free: 3 * GB }]), e.evalUpdates([], NOW), e.evalSecurity({ products: [], defender: { service: true, realTime: false } }), e.evalFirewall([{ name: 'x', enabled: false }]), e.evalDrivers([{ name: 'a', code: 28 }])].map(r => r.action).filter(a => a && a.open);
   for (const a of actions) assert.ok(health.OPEN_TARGETS[a.open], `unknown open target ${a.open}`);
-  assert.ok(actions.length >= 5);
+  assert.ok(actions.length >= 4);
+  assert.strictEqual(e.evalStartup(30).action.page, 'startup', 'too many startup apps points to the Startup page');
 
   // run() on a non-Windows computer must finish quickly and honestly report "unknown" for every check.
   if (process.platform !== 'win32') {
     const events = [];
     const results = await health.run(update => events.push(update));
-    assert.strictEqual(results.length, 12);
+    assert.strictEqual(results.length, 13);
     assert.ok(results.every(r => r.status === 'unknown' && r.title && r.summary));
-    assert.strictEqual(events.filter(x => x.state === 'running').length, 12);
-    assert.strictEqual(events.filter(x => x.state === 'done').length, 12);
+    assert.strictEqual(events.filter(x => x.state === 'running').length, 13);
+    assert.strictEqual(events.filter(x => x.state === 'done').length, 13);
   }
   console.log('health tests passed');
 })().catch(error => { console.error(error); process.exit(1); });

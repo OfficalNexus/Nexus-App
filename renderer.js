@@ -7,6 +7,7 @@
   const storageKey = 'nexus-tools-v11';
   const lastSeenVersionKey = 'nexus-last-seen-version';
   const builtInChangelog = {
+    '2.5.0': ['New Apps page. It finds apps that have a newer version using Windows Package Manager (winget), which is built into Windows, and updates them one at a time or all together.', 'Nexus never downloads or runs installers itself, and nothing is accepted until you click the button that says so.', 'The Health page has a new App updates check.'],
     '2.4.0': ['New Startup page. See every app that starts with Windows and turn the ones you do not need on or off, the same way Task Manager does. Nothing is deleted and you can turn any app back on.', 'The Health page now links straight to it when many apps start with Windows.'],
     '2.3.0': ['New Health page. It runs 12 read-only checks on drives, Windows Update, antivirus, firewall, system files, drivers, crashes and startup, and shows what needs attention. Nothing on your PC is changed.', 'Beta updates: turn them on in Settings to get new versions first, while they are still being tested.', 'Home now leads with the health check, and shows the result of your last check.'],
     '2.2.0': ['New step-by-step installer with a branded welcome screen, install location choice, progress page and a Run Nexus option when it finishes.', 'The right-side scrollbar is replaced by a slim accent-colored one that only appears while you scroll or point at the edge. Pages now use the full width.', 'Updating from an older version still installs silently and keeps your existing install folder.'],
@@ -128,8 +129,8 @@
   window.aurora?.getUpdateState?.().then(next => { if (next) { updateState = next; renderUpdateDialog(); refreshHomeTiles(); } }).catch(() => {});
   window.aurora?.isAdmin?.().then(value => { adminState = Boolean(value); refreshHomeTiles(); }).catch(() => {});
   window.aurora?.getUpdateConfig?.().then(config => { betaUpdates = Boolean(config && config.beta); refreshHomeTiles(); if (state.page === 'settings') render(); }).catch(() => {});
-  const pageTitles = { home: 'Home', health: 'Health', startup: 'Startup', clean: 'Clean', settings: 'Settings' };
-  let appVersion = '2.4.0';
+  const pageTitles = { home: 'Home', health: 'Health', apps: 'Apps', startup: 'Startup', clean: 'Clean', settings: 'Settings' };
+  let appVersion = '2.5.0';
   let updateState = { status: 'idle' };
   function changelogEntries(version = appVersion, notes = '') {
     const external = String(notes || '').split(/\n+/).map(item => item.replace(/^[-*•]\s*/, '').trim()).filter(Boolean);
@@ -253,13 +254,14 @@
 
   let adminState = null;
   let betaUpdates = false;
+  let appsState = { ready: false, consent: false, checked: false, loading: false, supported: true, missing: false, error: false, message: '', entries: [], rows: {}, batch: { running: false, total: 0, done: 0, ok: 0, failed: 0, stop: false }, shownFrac: 0 };
   let startupState = { entries: [], supported: true, loading: false, loaded: false, error: false, message: '', busyId: '', shownFrac: 0 };
   let healthState = { defs: [], results: {}, started: new Set(), running: false, done: false, loading: false, attempted: false, message: '', shownFrac: 0 };
   let cleanState = { scan: null, scanning: false, busy: false, current: '', selected: new Set(), results: {}, message: '', done: false, freed: 0, skipped: 0, sessionFreed: 0, progress: 0, shownBytes: 0, shownFrac: 0, barsShown: false };
   let cleanCountFrame = 0;
   let renderedPage = '';
   let enterTimer = 0;
-  const navOrder = ['home', 'health', 'startup', 'clean', 'settings'];
+  const navOrder = ['home', 'health', 'apps', 'startup', 'clean', 'settings'];
   const formatSize = value => {
     const n = Number(value) || 0;
     if (n < 1024) return `${Math.round(n)} B`;
@@ -404,6 +406,119 @@
     toast(cleanState.freed ? `Cleaned ${formatSize(cleanState.freed)} of junk.` : 'Clean finished. There was nothing to remove.');
     if (state.page === 'clean') render();
     refreshHomeTiles();
+  }
+
+  // ---- Apps (winget) ----
+  function appsBusy() { return appsState.loading || appsState.batch.running || Object.values(appsState.rows).some(row => row.state === 'running'); }
+  async function checkApps(accepted, force) {
+    if (appsState.loading || appsState.batch.running || !window.aurora?.appsCheck) return;
+    appsState.loading = true; appsState.error = false; appsState.message = '';
+    if (state.page === 'apps') render();
+    let result = null;
+    try { result = await window.aurora.appsCheck(Boolean(accepted), Boolean(force)); } catch (_) { result = null; }
+    appsState.loading = false;
+    if (result && result.needsConsent) { appsState.consent = false; appsState.checked = false; }
+    else {
+      appsState.checked = true;
+      if (!result) { appsState.error = true; appsState.message = 'Nexus could not check for app updates.'; }
+      else {
+        appsState.consent = true; appsState.supported = result.supported !== false; appsState.missing = Boolean(result.missing); appsState.error = Boolean(result.error);
+        appsState.message = result.message || ''; appsState.entries = Array.isArray(result.entries) ? result.entries : []; appsState.rows = {};
+      }
+    }
+    if (state.page === 'apps') render();
+  }
+  async function updateApp(id) {
+    const entry = appsState.entries.find(item => item.id === id);
+    if (!entry || !entry.canUpdate || Object.values(appsState.rows).some(row => row.state === 'running')) return false;
+    appsState.rows[id] = { state: 'running', percent: null };
+    if (state.page === 'apps') render();
+    let result = null;
+    try { result = await window.aurora.appsUpdate(id); } catch (_) { result = null; }
+    appsState.rows[id] = result && result.ok
+      ? { state: 'done', restart: Boolean(result.restart), message: result.message }
+      : { state: 'failed', message: (result && result.message) || 'The update did not finish.' };
+    if (state.page === 'apps') render();
+    return Boolean(result && result.ok);
+  }
+  async function updateAllApps() {
+    const queue = appsState.entries.filter(entry => entry.canUpdate && !(appsState.rows[entry.id] && appsState.rows[entry.id].state === 'done'));
+    if (!queue.length || appsBusy()) return;
+    const ok = await confirmClear('Update all apps?', `Nexus will update ${plural(queue.length, 'app', 'apps')} one after another using winget. Some apps may close, restart or ask for permission. This can take several minutes.`, 'Update all');
+    if (!ok) return;
+    appsState.batch = { running: true, total: queue.length, done: 0, ok: 0, failed: 0, stop: false };
+    if (state.page === 'apps') render();
+    for (const entry of queue) {
+      if (appsState.batch.stop) break;
+      const success = await updateApp(entry.id);
+      appsState.batch.done += 1; if (success) appsState.batch.ok += 1; else appsState.batch.failed += 1;
+      if (state.page === 'apps') render();
+    }
+    const summary = appsState.batch;
+    appsState.batch = { ...summary, running: false };
+    toast(summary.failed ? `${summary.ok} updated, ${summary.failed} could not be updated.` : summary.ok ? `${plural(summary.ok, 'app', 'apps')} updated.` : 'No apps were updated.');
+    if (state.page === 'apps') render();
+  }
+  window.aurora?.appsState?.().then(info => { appsState.consent = Boolean(info && info.consent); appsState.ready = true; if (state.page === 'apps') render(); }).catch(() => { appsState.ready = true; });
+  window.aurora?.onAppsProgress?.(update => {
+    const row = update && appsState.rows[update.id];
+    if (!row || row.state !== 'running' || typeof update.percent !== 'number') return;
+    row.percent = update.percent;
+    if (state.page === 'apps') render();
+  });
+  function appsPage() {
+    const s = appsState;
+    const entries = s.entries;
+    const isDone = entry => s.rows[entry.id] && s.rows[entry.id].state === 'done';
+    const pending = entries.filter(entry => !isDone(entry));
+    const updatable = pending.filter(entry => entry.canUpdate);
+    const busy = appsBusy();
+    const upToDate = s.consent && s.checked && !s.loading && !s.error && !s.missing && s.supported && !entries.length;
+    let title, text;
+    if (!s.consent) { title = 'Keep your apps up to date'; text = 'Nexus uses Windows Package Manager (winget), which is built into Windows 10 and 11, to find apps that have a newer version. By continuing you accept winget’s source terms.'; }
+    else if (s.loading) { title = 'Looking for updates…'; text = 'This can take up to a minute.'; }
+    else if (!s.supported) { title = 'App updates are not available here'; text = s.message || 'They work in the Windows build.'; }
+    else if (s.missing) { title = 'winget was not found'; text = s.message; }
+    else if (s.error) { title = 'Could not check for updates'; text = s.message || 'Please try again.'; }
+    else if (s.batch.running) { title = `Updating ${Math.min(s.batch.done + 1, s.batch.total)} of ${s.batch.total}…`; text = 'Keep Nexus open. Some apps may close or ask for permission.'; }
+    else if (upToDate) { title = 'All your apps are up to date'; text = 'Nexus checked the apps that winget knows about.'; }
+    else if (!s.checked) { title = 'Check for app updates'; text = 'Nexus will look for apps with a newer version.'; }
+    else if (!pending.length) { title = 'All done'; text = 'Every app in the list has been updated. Check again to be sure.'; }
+    else {
+      title = `${plural(pending.length, 'app has', 'apps have')} an update`;
+      text = updatable.length < pending.length ? `Nexus can update ${updatable.length} of them with winget. The rest have to be updated in another way.` : 'Update them one at a time, or all together. Nexus uses winget to do it.';
+    }
+    const total = s.batch.total || entries.length;
+    const frac = upToDate ? 1 : s.batch.total ? s.batch.done / s.batch.total : entries.length ? (entries.length - pending.length) / entries.length : 0;
+    const phase = s.loading ? 'scanning' : upToDate || (entries.length && !pending.length) ? 'done' : 'idle';
+    const gauge = `<div class="gauge" data-phase="${phase}"><svg viewBox="0 0 140 140" aria-hidden="true"><circle class="ring-bg" cx="70" cy="70" r="60"/><circle class="ring-fg" id="apps-ring" data-frac="${frac}" cx="70" cy="70" r="60" pathLength="1"/></svg><span class="burst"></span><div class="gauge-center"><b>${s.consent && s.checked && !s.loading ? pending.length : '—'}</b><small>updates available</small></div></div>`;
+    let buttons;
+    if (!s.consent) buttons = `<button class="button big" id="apps-accept" ${s.loading ? 'disabled' : ''}>Accept and check <span class="nav-icon">${icon('grid')}</span></button>`;
+    else buttons = `${s.batch.running ? '<button class="button big" id="apps-stop">Stop after this one</button>' : `<button class="button big" id="apps-update-all" ${busy || !updatable.length ? 'disabled' : ''}>Update all${updatable.length ? ` (${updatable.length})` : ''}</button>`}<button class="button secondary big" id="apps-check" ${busy ? 'disabled' : ''}>${s.loading ? 'Checking…' : s.checked ? 'Check again' : 'Check now'}</button>`;
+    const copy = `<div class="clean-copy"><h2>${escape(title)}</h2><p>${escape(text)}</p><div class="row">${buttons}</div></div>`;
+    const rows = entries.map(entry => {
+      const row = s.rows[entry.id];
+      const initial = (entry.name.match(/[A-Za-z0-9]/) || ['?'])[0].toUpperCase();
+      let control;
+      if (row && row.state === 'running') control = `<span class="app-status"><span class="check-spin"></span>${typeof row.percent === 'number' ? `<b>${row.percent}%</b>` : ''}</span>`;
+      else if (row && row.state === 'done') control = `<span class="badge green">${row.restart ? 'Restart needed' : 'Updated'}</span>`;
+      else if (row && row.state === 'failed') control = `<button class="button secondary small" data-app-update="${escape(entry.id)}" ${busy ? 'disabled' : ''}>Try again</button>`;
+      else if (entry.canUpdate) control = `<button class="button small" data-app-update="${escape(entry.id)}" ${busy ? 'disabled' : ''}>Update</button>`;
+      else control = '<span class="badge neutral">Update elsewhere</span>';
+      const note = row && row.state === 'failed' ? row.message : row && row.state === 'done' ? (row.restart ? row.message : '') : (!entry.canUpdate ? entry.note : '');
+      return `<div class="app-row" data-state="${row ? row.state : 'idle'}"><span class="startup-chip">${escape(initial)}</span><div class="app-text"><strong>${escape(entry.name)}</strong><span>${escape(entry.version)} → ${escape(entry.available)}</span><small>${escape(entry.id)}${entry.source ? ' · ' + escape(entry.source) : ''}</small>${note ? `<small class="app-note ${row && row.state === 'failed' ? 'bad' : ''}">${escape(note)}</small>` : ''}</div><div class="app-control">${control}</div></div>`;
+    }).join('');
+    const list = entries.length ? `<section class="app-list">${rows}</section><p class="clean-foot">Updates are downloaded and installed by winget, not by Nexus. Some apps need to be closed first. Apps from other sources may not be listed.</p>` : '';
+    return heading('App updates', 'Find apps with a newer version and update them.') + `<section class="clean-hero">${gauge}${copy}</section>${list}`;
+  }
+  function appsEffects() {
+    const ring = $('#apps-ring');
+    if (!ring) return;
+    const frac = Number(ring.dataset.frac) || 0;
+    ring.style.transition = 'none'; ring.style.strokeDashoffset = String(1 - appsState.shownFrac);
+    void ring.getBoundingClientRect();
+    ring.style.transition = ''; ring.style.strokeDashoffset = String(1 - frac);
+    appsState.shownFrac = frac;
   }
 
   // ---- Startup ----
@@ -693,7 +808,7 @@
   }
 
   function render() {
-    const pages = { home: homePage, health: healthPage, startup: startupPage, clean: cleanPage, games: gamesPage, mouse: mousePage, keyboard: keyboardPage, controller: controllerPage, devices: devicesPage, tuning: tuningPage, history: historyPage, profiles: profilesPage, settings: settingsPage };
+    const pages = { home: homePage, health: healthPage, apps: appsPage, startup: startupPage, clean: cleanPage, games: gamesPage, mouse: mousePage, keyboard: keyboardPage, controller: controllerPage, devices: devicesPage, tuning: tuningPage, history: historyPage, profiles: profilesPage, settings: settingsPage };
     const page = $('#page');
     const pageChanged = state.page !== renderedPage;
     renderedPage = state.page;
@@ -723,6 +838,7 @@
     if (state.page === 'clean') cleanEffects();
     if (state.page === 'health') { healthEffects(); loadHealthDefs(); }
     if (state.page === 'startup') { startupEffects(); loadStartup(false); }
+    if (state.page === 'apps') { appsEffects(); if (appsState.ready && appsState.consent && !appsState.checked && !appsState.loading) checkApps(false, false); }
   }
 
   async function scanDevices() {
@@ -1044,6 +1160,11 @@
     if (button.id === 'settings-check-updates') { $('#update-button')?.click(); return; }
     if (button.id === 'run-health') { runHealth(); return; }
     if (button.id === 'scan-startup') { loadStartup(true); return; }
+    if (button.id === 'apps-accept') { checkApps(true, true); return; }
+    if (button.id === 'apps-check') { checkApps(false, true); return; }
+    if (button.id === 'apps-update-all') { updateAllApps(); return; }
+    if (button.id === 'apps-stop') { appsState.batch.stop = true; button.disabled = true; toast('Stopping after the current update.'); return; }
+    if (button.dataset.appUpdate) { updateApp(button.dataset.appUpdate); return; }
     if (button.dataset.healthOpen) { window.aurora?.healthOpen?.(button.dataset.healthOpen); return; }
     if (button.id === 'scan-clean') { scanClean(); return; }
     if (button.id === 'run-clean') { runClean(); return; }

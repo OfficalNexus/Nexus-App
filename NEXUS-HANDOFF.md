@@ -109,3 +109,11 @@ Add real tuning support only after selecting a specific supported device and met
 - The Health page's "Startup apps" check uses the same list, so its count always matches this page.
 - Limits: apps installed from the Microsoft Store are not listed. If Windows is run with a different administrator account than the signed-in user, the "Your account" entries belong to that administrator account. The registry reads and writes have only been run on simulated data, not on real Windows.
 - `node test-startup.js` tests the list handling, and also the PowerShell scripts if `pwsh` is installed.
+
+## App updates (2.5.0)
+
+- `apps.js` finds apps with a newer version and updates them using winget (Windows Package Manager, built into Windows 10 and 11). Nexus never downloads or runs installers itself.
+- Nothing is accepted automatically. The first time, the Apps page asks the person to click "Accept and check", which also accepts winget's source terms. That choice is remembered in `nexus-config.json` (`appUpdatesConsent`). Until then the Health page's "App updates" check says "Not checked yet" and links to the Apps page.
+- winget only prints text tables, so `parseUpgradeTable` reads rows by splitting on two or more spaces (this works in any Windows language). Rows whose name or id was cut off, or whose id looks unusual, are listed but never updated. Ids must match `ID_PATTERN`, winget is started with an argument list (never a shell), and the window can only update an id from Nexus's own latest scan.
+- Exit codes are explained in plain words (`describeExit`), including "already up to date", "restart needed" and "installer refuses to run as administrator". That last one matters because Nexus always runs as administrator.
+- `node test-apps.js` tests the table reading, id rules and exit codes using realistic winget output. The real winget has not been run from Nexus yet. Please try it on a Windows PC.

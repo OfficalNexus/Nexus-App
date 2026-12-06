@@ -13,6 +13,14 @@ contextBridge.exposeInMainWorld('aurora', {
   },
   scanDevices: () => ipcRenderer.invoke('devices:scan'),
   isAdmin: () => ipcRenderer.invoke('app:is-admin'),
+  appsState: () => ipcRenderer.invoke('apps:state'),
+  appsCheck: (accepted, force) => ipcRenderer.invoke('apps:check', Boolean(accepted), Boolean(force)),
+  appsUpdate: id => ipcRenderer.invoke('apps:update', String(id)),
+  onAppsProgress: callback => {
+    const listener = (_event, update) => callback(update);
+    ipcRenderer.on('apps:progress', listener);
+    return () => ipcRenderer.removeListener('apps:progress', listener);
+  },
   startupList: () => ipcRenderer.invoke('startup:list'),
   startupSet: (id, enabled) => ipcRenderer.invoke('startup:set', String(id), Boolean(enabled)),
   healthList: () => ipcRenderer.invoke('health:list'),

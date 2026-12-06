@@ -31,15 +31,19 @@ async function latestFor({ allowPrerelease, releases, stableTag, current = '2.2.
 (async () => {
   // ---- settings file ----
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-cfg-'));
-  assert.deepStrictEqual(updateConfig.loadConfig(dir), { betaUpdates: false }, 'missing file means stable');
-  updateConfig.saveConfig(dir, { betaUpdates: true });
-  assert.deepStrictEqual(updateConfig.loadConfig(dir), { betaUpdates: true });
-  updateConfig.saveConfig(dir, { betaUpdates: false });
-  assert.deepStrictEqual(updateConfig.loadConfig(dir), { betaUpdates: false });
+  assert.deepStrictEqual(updateConfig.loadConfig(dir), { betaUpdates: false, appUpdatesConsent: false }, 'missing file means stable');
+  updateConfig.saveConfig(dir, { betaUpdates: true, appUpdatesConsent: false });
+  assert.deepStrictEqual(updateConfig.loadConfig(dir), { betaUpdates: true, appUpdatesConsent: false });
+  updateConfig.saveConfig(dir, { betaUpdates: false, appUpdatesConsent: false });
+  assert.deepStrictEqual(updateConfig.loadConfig(dir), { betaUpdates: false, appUpdatesConsent: false });
   fs.writeFileSync(updateConfig.configPath(dir), '{ not json');
-  assert.deepStrictEqual(updateConfig.loadConfig(dir), { betaUpdates: false }, 'corrupt file falls back to stable');
-  fs.writeFileSync(updateConfig.configPath(dir), JSON.stringify({ betaUpdates: 'yes' }));
-  assert.deepStrictEqual(updateConfig.loadConfig(dir), { betaUpdates: false }, 'only a real true enables beta');
+  assert.deepStrictEqual(updateConfig.loadConfig(dir), { betaUpdates: false, appUpdatesConsent: false }, 'corrupt file falls back to stable');
+  fs.writeFileSync(updateConfig.configPath(dir), JSON.stringify({ betaUpdates: 'yes', appUpdatesConsent: 'yes' }));
+  assert.deepStrictEqual(updateConfig.loadConfig(dir), { betaUpdates: false, appUpdatesConsent: false }, 'only a real true enables beta');
+  updateConfig.saveConfig(dir, { betaUpdates: false, appUpdatesConsent: true });
+  assert.deepStrictEqual(updateConfig.loadConfig(dir), { betaUpdates: false, appUpdatesConsent: true }, 'the winget consent is remembered');
+  updateConfig.saveConfig(dir, { betaUpdates: true, appUpdatesConsent: false });
+  assert.strictEqual(updateConfig.loadConfig(dir).appUpdatesConsent, false, 'saving without consent clears it');
   fs.rmSync(dir, { recursive: true, force: true });
 
   // ---- staged rollout ----

@@ -8,6 +8,8 @@
 const os = require('os');
 const { execFile } = require('child_process');
 const cleaner = require('./cleaner');
+const startup = require('./startup');
+const apps = require('./apps');
 
 const GB = 1024 ** 3;
 const DAY = 86400000;
@@ -174,8 +176,18 @@ function evalStability(counts) {
 function evalStartup(count) {
   const n = Number(count);
   if (!Number.isFinite(n)) return result('unknown', 'Windows did not report the startup apps.');
-  if (n > 20) return result('warn', `${n} apps start with Windows.`, 'A long startup list can slow down boot. Turn off the ones you do not need.', { label: 'Open Startup apps', open: 'startup-apps' });
+  if (n > 20) return result('warn', `${n} apps start with Windows.`, 'A long startup list can slow down boot. Turn off the ones you do not need.', { label: 'Manage startup apps', page: 'startup' });
   return result('ok', `${plural(n, 'app starts', 'apps start')} with Windows.`);
+}
+
+function evalAppUpdates(info) {
+  const open = { label: 'Open App updates', page: 'apps' };
+  if (!info || !info.consent) return result('info', 'Not checked yet.', 'Open App updates once to turn this on. It uses winget, which is built into Windows.', open);
+  const count = Number(info.count);
+  if (!Number.isFinite(count)) return result('unknown', 'Nexus could not check your apps for updates.');
+  if (count === 0) return result('ok', 'All your apps are up to date.');
+  const detail = 'Updating keeps your apps secure and working well.';
+  return result(count >= 10 ? 'warn' : 'info', `${plural(count, 'app has', 'apps have')} an update available.`, detail, { label: 'Update apps', page: 'apps' });
 }
 
 function evalUptime(seconds) {
@@ -227,8 +239,7 @@ const SCRIPTS = {
     "$shutdowns = @(Get-Events @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Kernel-Power'; Id = 41; StartTime = $since }).Count",
     "$disk = @(Get-Events @{ LogName = 'System'; ProviderName = 'disk'; Id = 7, 11, 15, 51, 52, 153; StartTime = $since }).Count",
     "ConvertTo-Json -InputObject ([pscustomobject]@{ crashes = [int]$crashes; shutdowns = [int]$shutdowns; disk = [int]$disk }) -Compress"
-  ].join('\n'),
-  startup: "ConvertTo-Json -InputObject ([pscustomobject]@{ count = @(Get-CimInstance Win32_StartupCommand).Count }) -Compress"
+  ].join('\n')
 };
 
 function runPowerShell(script, timeout = 90000) {
@@ -256,6 +267,13 @@ const CHECKS = [
   { id: 'disk-space', title: 'Free disk space', run: async () => evalDiskSpace(await fetchJson('disks'), process.env.SystemDrive || 'C:') },
   { id: 'disk-health', title: 'Drive health', run: async () => evalDiskHealth(await fetchJson('physicalDisks')) },
   { id: 'updates', title: 'Windows Update', run: async () => evalUpdates(await fetchJson('updates')) },
+  { id: 'app-updates', title: 'App updates', run: async context => {
+    if (!context.appUpdatesConsent) return evalAppUpdates({ consent: false });
+    const outcome = await apps.check({ accept: true, timeout: 90000 });
+    if (outcome.missing) return result('unknown', 'Windows Package Manager (winget) was not found.', 'Install or repair "App Installer" from the Microsoft Store to check app updates.');
+    if (!outcome.supported || outcome.error) throw new Error(outcome.message || 'Could not check app updates.');
+    return evalAppUpdates({ consent: true, count: outcome.entries.length });
+  } },
   { id: 'restart', title: 'Pending restart', run: async () => evalRestart(await fetchJson('restart')) },
   { id: 'security', title: 'Antivirus', run: async () => evalSecurity(await fetchJson('security')) },
   { id: 'firewall', title: 'Firewall', run: async () => evalFirewall(await fetchJson('firewall')) },
@@ -266,7 +284,11 @@ const CHECKS = [
   } },
   { id: 'drivers', title: 'Device drivers', run: async () => evalDrivers(await fetchJson('drivers')) },
   { id: 'stability', title: 'Crashes and disk errors', run: async () => evalStability(await fetchJson('stability', 120000)) },
-  { id: 'startup', title: 'Startup apps', run: async () => evalStartup((await fetchJson('startup')).count) },
+  { id: 'startup', title: 'Startup apps', run: async () => {
+    const list = await startup.list();
+    if (!list.supported || list.error) throw new Error('Could not read the startup list.');
+    return evalStartup(list.entries.filter(entry => entry.enabled).length);
+  } },
   { id: 'uptime', title: 'Time since last restart', run: async () => evalUptime(os.uptime()) },
   { id: 'junk', title: 'Junk files', run: async () => {
     const scan = await cleaner.scan();
@@ -277,9 +299,9 @@ const CHECKS = [
 
 function definitions() { return CHECKS.map(({ id, title }) => ({ id, title })); }
 
-async function runOne(check) {
+async function runOne(check, context) {
   try {
-    const outcome = await check.run();
+    const outcome = await check.run(context || {});
     return { id: check.id, title: check.title, ...outcome };
   } catch (error) {
     const message = error && error.message ? String(error.message).split('\n')[0].slice(0, 160) : 'It did not finish.';
@@ -288,7 +310,7 @@ async function runOne(check) {
 }
 
 // Runs every check (a few at a time) and reports progress as each one starts and finishes.
-async function run(onProgress = () => {}, concurrency = 3) {
+async function run(onProgress = () => {}, concurrency = 3, context = {}) {
   const results = new Array(CHECKS.length);
   if (process.platform !== 'win32') {
     for (let index = 0; index < CHECKS.length; index++) {
@@ -305,7 +327,7 @@ async function run(onProgress = () => {}, concurrency = 3) {
       const index = next++;
       const check = CHECKS[index];
       onProgress({ id: check.id, state: 'running' });
-      results[index] = await runOne(check);
+      results[index] = await runOne(check, context);
       onProgress({ id: check.id, state: 'done', result: results[index] });
     }
   }
@@ -317,12 +339,11 @@ async function run(onProgress = () => {}, concurrency = 3) {
 const OPEN_TARGETS = Object.freeze({
   'windows-update': { uri: 'ms-settings:windowsupdate' },
   storage: { uri: 'ms-settings:storagesense' },
-  'startup-apps': { uri: 'ms-settings:startupapps' },
   security: { uri: 'windowsdefender:' },
   'device-manager': { exe: 'mmc.exe', args: ['devmgmt.msc'] }
 });
 
 module.exports = {
   definitions, run, OPEN_TARGETS, SCRIPTS, PS_PREFIX,
-  evaluate: { evalDiskSpace, evalDiskHealth, evalRestart, evalUpdates, evalSecurity, evalFirewall, evalSystemFiles, evalDrivers, evalStability, evalStartup, evalUptime, evalJunk }
+  evaluate: { evalDiskSpace, evalDiskHealth, evalRestart, evalUpdates, evalSecurity, evalFirewall, evalSystemFiles, evalDrivers, evalStability, evalStartup, evalUptime, evalJunk, evalAppUpdates }
 };

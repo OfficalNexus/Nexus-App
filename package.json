@@ -1,6 +1,6 @@
 {
   "name": "nexus-boost",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "description": "Nexus Windows Checker",
   "author": "Nexus",
   "repository": "https://github.com/OfficalNexus/Nexus-App",
@@ -34,6 +34,7 @@
       "update-config.js",
       "health.js",
       "startup.js",
+      "apps.js",
       "assets/nexus-update-download.png",
       "assets/fonts/*",
       "package.json"

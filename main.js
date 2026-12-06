@@ -9,6 +9,7 @@ const cleaner = require('./cleaner');
 const updateConfig = require('./update-config');
 const health = require('./health');
 const startup = require('./startup');
+const apps = require('./apps');
 
 // ---- Auto-update (electron-updater, GitHub Releases) ----------------------
 // Flow: check -> download in the background -> "Install and restart" -> silent
@@ -288,7 +289,7 @@ app.whenReady().then(() => {
     if (healthRunning) return { ok: false, busy: true };
     healthRunning = true;
     try {
-      const results = await health.run(update => { if (!event.sender.isDestroyed()) event.sender.send('health:progress', update); });
+      const results = await health.run(update => { if (!event.sender.isDestroyed()) event.sender.send('health:progress', update); }, 3, { appUpdatesConsent: appConfig.appUpdatesConsent === true });
       return { ok: true, results };
     } catch (_) { return { ok: false }; }
     finally { healthRunning = false; }
@@ -304,6 +305,19 @@ app.whenReady().then(() => {
       return true;
     } catch (_) { return false; }
   });
+  // App updates (winget). Nothing is accepted until the person clicks the button that says so.
+  ipcMain.handle('apps:state', () => ({ consent: appConfig.appUpdatesConsent === true }));
+  ipcMain.handle('apps:check', async (_event, accepted, force) => {
+    if (accepted === true && appConfig.appUpdatesConsent !== true) {
+      appConfig = { ...appConfig, appUpdatesConsent: true };
+      try { updateConfig.saveConfig(app.getPath('userData'), appConfig); } catch (_) { /* It still works for this session. */ }
+    }
+    if (appConfig.appUpdatesConsent !== true) return { supported: true, needsConsent: true, entries: [] };
+    return apps.check({ accept: true, force: force === true });
+  });
+  ipcMain.handle('apps:update', (event, id) => apps.update(String(id), progress => {
+    if (!event.sender.isDestroyed()) event.sender.send('apps:progress', { id: String(id), ...progress });
+  }));
   ipcMain.handle('startup:list', () => startup.list());
   ipcMain.handle('startup:set', (_event, id, enabled) => startup.setEnabled(String(id), enabled === true));
   ipcMain.handle('clean:scan', () => cleaner.scan());
