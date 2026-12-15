@@ -83,16 +83,16 @@ jobs:
           const fs = require('fs');
           const crypto = require('crypto');
           const v = require('./package.json').version;
-          const file = `release-v140-installer/Nexus-Setup-${v}.exe`;
+          const file = `release-v140-installer/Nexus-Test44-Setup-${v}.exe`;
           const data = fs.readFileSync(file);
           const sha512 = crypto.createHash('sha512').update(data).digest('base64');
           fs.writeFileSync('release-v140-installer/latest.yml', [
             `version: ${v}`,
             'files:',
-            `  - url: Nexus-Setup-${v}.exe`,
+            `  - url: Nexus-Test44-Setup-${v}.exe`,
             `    sha512: ${sha512}`,
             `    size: ${data.length}`,
-            `path: Nexus-Setup-${v}.exe`,
+            `path: Nexus-Test44-Setup-${v}.exe`,
             `sha512: ${sha512}`,
             `releaseDate: ${new Date().toISOString()}`,
             ''
