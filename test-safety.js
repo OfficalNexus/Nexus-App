@@ -18,7 +18,6 @@ const RULES = [
   [/-EncodedCommand|-ExecutionPolicy|-WindowStyle|\s-enc\s|\s-ep\s/i, 'uses PowerShell flags that security tools distrust'],
   [/taskkill|Stop-Process|\bprocess\.kill\b|\.terminate\(/i, 'ends other programs'],
   [/New-Service|sc\.exe|bcdedit|pnputil|driverquery|devcon|Install-Driver/i, 'touches services, boot settings or drivers'],
-  [/setLoginItemSettings/, 'starts with Windows by itself'],
   [/ffi-napi|koffi|node-ffi|node-gyp|\.node['"]/i, 'uses native add-ons'],
   [/\beval\(|new Function\(/, 'runs text as code'],
   [/\bfetch\(|XMLHttpRequest|new WebSocket|net\.request|https?\.request|net\.connect|dgram|require\(['"]net['"]\)|require\(['"]https?['"]\)/i, 'makes its own network connections'],
@@ -27,6 +26,7 @@ const RULES = [
 for (const file of CODE) {
   const source = stripComments(fs.readFileSync(file, 'utf8'));
   for (const [pattern, meaning] of RULES) assert.ok(!pattern.test(source), `${file} ${meaning} (${pattern})`);
+  if (source.includes('setLoginItemSettings')) assert.ok(/openAtLogin:\s*appConfig\.startWithWindows\s*===\s*true/.test(source), `${file} starts with Windows without the user-controlled setting`);
   // The registry may only be written by startup.js, and only the same on/off flag Task Manager uses.
   if (file !== 'startup.js') assert.ok(!/SetValue\(|New-ItemProperty|Set-ItemProperty|reg add|reg\.exe|Remove-Item|Remove-ItemProperty/i.test(source.replace(/fs\.promises\.rm\w*|fs\.rm\w*|\.unlink/g, '')) || file === 'cleaner.js', `${file} writes to the registry`);
 }
