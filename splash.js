@@ -8,58 +8,13 @@
   const particles = [...document.querySelectorAll('.stars i')];
   if (!splash || !layer) return;
 
-  // ---- Match the app: theme, accent, motion and sound come from the saved Nexus settings ----
+  // ---- Match the app: theme and motion come from the saved Nexus settings ----
   let settings = {};
   try { settings = (JSON.parse(localStorage.getItem('nexus-tools-v11') || '{}').settings) || {}; } catch (_) { /* Use defaults. */ }
   document.body.classList.toggle('dark', settings.dark !== false);
   document.body.classList.toggle('no-motion', settings.animations === false);
-  document.documentElement.dataset.accent = ['violet', 'aqua', 'rose', 'lime', 'amber'].includes(settings.accent) ? settings.accent : 'violet';
-  const soundOn = settings.sound !== false;
-  const volume = Number.isFinite(settings.volume) ? Math.max(0, Math.min(100, settings.volume)) : 20;
-
-  // ---- Soft audio cues (decorative, never blocks startup) ----
-  let audioContext = null;
-  let masterGain = null;
-  function getAudio() {
-    if (!soundOn || volume === 0) return null;
-    if (audioContext) return audioContext;
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return null;
-    try {
-      audioContext = new Ctx();
-      masterGain = audioContext.createGain();
-      masterGain.gain.value = 0.055 * Math.min(2, volume / 20);
-      masterGain.connect(audioContext.destination);
-      return audioContext;
-    } catch (_) { return null; }
-  }
-  function playTone(frequency, duration, type = 'sine', level = 0.45, offset = 0) {
-    const context = getAudio();
-    if (!context || !masterGain) return;
-    try {
-      if (context.state === 'suspended') context.resume().catch(() => {});
-      const start = context.currentTime + offset;
-      const oscillator = context.createOscillator();
-      const gain = context.createGain();
-      oscillator.type = type;
-      oscillator.frequency.setValueAtTime(frequency, start);
-      oscillator.frequency.exponentialRampToValueAtTime(Math.max(80, frequency * 1.18), start + duration);
-      gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, level), start + Math.min(0.018, duration * 0.22));
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
-      oscillator.connect(gain).connect(masterGain);
-      oscillator.start(start);
-      oscillator.stop(start + duration + 0.025);
-    } catch (_) { /* Audio is decorative. */ }
-  }
   const stages = ['start', 'interface', 'permissions', 'updates', 'ready'];
-  const notes = [392, 494, 587, 659, 784];
-  function milestone(stage) {
-    const index = stages.indexOf(stage);
-    if (index < 0) return;
-    playTone(notes[index], index === 4 ? 0.18 : 0.11, index === 4 ? 'triangle' : 'sine', index === 4 ? 0.62 : 0.36);
-    if (index === 4) playTone(1047, 0.16, 'sine', 0.28, 0.06);
-  }
+  function milestone(stage) { if (!stages.includes(stage)) return; }
 
   // ---- Live progress. The real startup steps come from the main process. ----
   const fill = $('loader-fill');
@@ -175,14 +130,12 @@
       layer.appendChild(particle);
       setTimeout(() => particle.remove(), 680);
     }
-    playTone(240 + Math.random() * 80, 0.075, 'triangle', 0.5);
-    playTone(620 + Math.random() * 100, 0.09, 'sine', 0.28, 0.035);
   }
   layer.addEventListener('pointermove', event => {
     pointer = { x: event.clientX, y: event.clientY };
     if (!pointerFrame) pointerFrame = requestAnimationFrame(updatePointer);
   }, { passive: true });
-  layer.addEventListener('pointerdown', event => { if (event.button === 0) { getAudio(); createBurst(event); } });
+  layer.addEventListener('pointerdown', event => { if (event.button === 0) createBurst(event); });
   layer.addEventListener('pointerleave', () => {
     if (core) { core.style.setProperty('--px', '0'); core.style.setProperty('--py', '0'); }
     particles.forEach(particle => { particle.style.setProperty('--particle-x', '0px'); particle.style.setProperty('--particle-y', '0px'); particle.style.scale = '1'; });

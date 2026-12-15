@@ -38,6 +38,17 @@ const german = ['Name         ID               Version   Verfügbar   Quelle', '
 assert.strictEqual(apps.parseUpgradeTable(german).entries.length, 1, 'works without English headers');
 assert.strictEqual(apps.parseUpgradeTable(german).entries[0].id, 'Notepad++.Notepad++');
 
+// Some winget builds collapse padding to single spaces; IDs and versions must still be detected.
+const compact = ['Name Id Version Available Source', '---------------------------------', 'Google Chrome Google.Chrome 142.0.7444.175 143.0.7499.40 winget', 'PowerShell Microsoft.PowerShell 7.5.2 7.5.3 winget'].join('\n');
+assert.deepStrictEqual(apps.parseUpgradeTable(compact).entries.map(e => e.id), ['Google.Chrome', 'Microsoft.PowerShell']);
+
+const json = JSON.stringify({ Sources: [{ Packages: [
+  { PackageIdentifier: 'Google.Chrome', PackageName: 'Google Chrome', InstalledVersion: '142.0.7444.175', AvailableVersion: '143.0.7499.40', Source: 'winget' },
+  { PackageIdentifier: 'Microsoft.PowerShell', PackageName: 'PowerShell 7', PackageVersion: '7.5.2', AvailableVersion: '7.5.3', Source: 'winget' }
+] }] });
+assert.deepStrictEqual(apps.parseUpgradeJson(json).entries.map(e => e.id), ['Google.Chrome', 'Microsoft.PowerShell']);
+assert.strictEqual(apps.parseUpgradeJson('winget status\nnot json').foundJson, false);
+
 // Cut-off names and ids are shown but never updated
 const cut = [
   'Name                     Id                          Version   Available   Source',

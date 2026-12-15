@@ -6,14 +6,15 @@
 //   ...\Explorer\StartupApproved\{Run, Run32, StartupFolder}
 // so every change can be undone by turning the app back on (here or in Task Manager).
 // The window can only send an entry id. The actual registry name and location always come from a fresh scan here.
-const { execFile } = require('child_process');
+const powershell = require('./powershell');
 
 const SOURCES = Object.freeze({
   'user-run': { label: 'Your account', approval: 'Run' },
   'machine-run': { label: 'All users', approval: 'Run' },
   'machine-run32': { label: 'All users (32-bit)', approval: 'Run32' },
   'user-folder': { label: 'Your account (Startup folder)', approval: 'StartupFolder' },
-  'machine-folder': { label: 'All users (Startup folder)', approval: 'StartupFolder' }
+  'machine-folder': { label: 'All users (Startup folder)', approval: 'StartupFolder' },
+  'inventory': { label: 'Windows startup inventory', approval: null }
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -43,7 +44,8 @@ function parseEntries(raw) {
       path: String(item.path || ''),
       publisher: String(item.publisher || ''),
       exists: item.exists === true,
-      enabled: item.enabled !== false
+      enabled: item.enabled !== false,
+      manageable: item.manageable !== false
     };
     entry.sensitive = isSensitive(entry);
     entries.push(entry);
@@ -55,13 +57,13 @@ function parseEntries(raw) {
 // ---------------------------------------------------------------------------------------------
 // PowerShell (reads and flips the approval flag only)
 // ---------------------------------------------------------------------------------------------
-const PS_PREFIX = "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }\n";
+const PS_PREFIX = powershell.PREFIX_STRICT;
 
 // Turns a Run-key command such as  "C:\\Program Files\\App\\app.exe" --silent  into just the program path.
 const PS_EXE_PATH = [
   "function Get-ExePath([string]$cmd) {",
   "  $c = [Environment]::ExpandEnvironmentVariables($cmd.Trim())",
-  "  if ($c.StartsWith('\"')) { $end = $c.IndexOf('\"', 1); if ($end -gt 0) { return $c.Substring(1, $end - 1) } }",
+  "  if ($c.StartsWith([string][char]34)) { $end = $c.IndexOf([char]34, 1); if ($end -gt 0) { return $c.Substring(1, $end - 1) } }",
   "  $m = [regex]::Match($c, '^(.*?\\.(exe|com|bat|cmd|lnk|msc|cpl|scr))(\\s|$)', 'IgnoreCase')",
   "  if ($m.Success) { return $m.Groups[1].Value }",
   "  return $c.Split(' ')[0]",
@@ -113,6 +115,20 @@ const SCRIPT_LIST = [
   "    }",
   "  }",
   "}",
+  "# Win32_StartupCommand is the same broad Windows inventory used by Task Manager-style startup views.",
+  "# It catches registered startup commands that are not exposed by the five direct locations above.",
+  "try {",
+  "  foreach ($item in @(Get-CimInstance Win32_StartupCommand -ErrorAction SilentlyContinue)) {",
+  "    $name = [string]$item.Name; $command = [string]$item.Command",
+  "    if (-not $name -or -not $command) { continue }",
+  "    $duplicate = @($result | Where-Object { ([string]$_.name -eq $name) -or ([string]$_.command -eq $command) }).Count -gt 0",
+  "    if (-not $duplicate) {",
+  "      $path = Get-ExePath $command; $exists = $false; $publisher = ''",
+  "      try { if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) { $exists = $true; $publisher = [string](Get-Item -LiteralPath $path).VersionInfo.CompanyName } } catch { }",
+  "      [void]$result.Add([pscustomobject]@{ source = 'inventory'; name = $name; label = $name; command = $command; path = $path; publisher = $publisher; exists = $exists; enabled = $true; manageable = $false })",
+  "    }",
+  "  }",
+  "} catch { }",
   "ConvertTo-Json -InputObject @($result) -Compress"
 ].join('\n');
 
@@ -141,17 +157,7 @@ const SCRIPT_SET = [
   "ConvertTo-Json -InputObject ([pscustomobject]@{ ok = $true }) -Compress"
 ].join('\n');
 
-function runPowerShell(script, timeout = 60000) {
-  const encoded = Buffer.from(PS_PREFIX + script, 'utf16le').toString('base64');
-  return new Promise((resolve, reject) => {
-    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
-      { windowsHide: true, timeout, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8' },
-      (error, stdout, stderr) => {
-        if (error) { reject(new Error(String(stderr || error.message || 'failed').trim().split('\n')[0].slice(0, 160))); return; }
-        resolve(String(stdout || '').replace(/^\uFEFF/, '').trim());
-      });
-  });
-}
+const runPowerShell = (script, timeout = 60000) => powershell.run(script, { timeout, strict: true });
 
 // ---------------------------------------------------------------------------------------------
 // Public API

@@ -100,6 +100,8 @@ const is = (r, status) => assert.strictEqual(r.status, status, `expected ${statu
   is(e.evalAppUpdates({ consent: true, count: undefined }), 'unknown');
   assert.ok(/1 app has/.test(e.evalAppUpdates({ consent: true, count: 1 }).summary));
 
+  for (const [name, body] of Object.entries(health.SCRIPTS)) assert.ok(!body.includes('"'), `the ${name} script has no double quotes`);
+
   // Plumbing
   const defs = health.definitions();
   assert.strictEqual(defs.length, 13);

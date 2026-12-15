@@ -12,6 +12,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
+const powershell = require('./powershell');
 
 const MAX_DEPTH = 64;
 
@@ -63,32 +64,32 @@ function categories() {
   const join = (...parts) => (parts.every(Boolean) ? path.join(...parts) : '');
   return [
     {
-      id: 'temp-user', label: 'User temp files (%TEMP%)', adminOnly: false, defaultOn: true,
+      id: 'temp-user', label: 'User temp files (%TEMP%)', safety: 'Safe', adminOnly: false, defaultOn: true,
       description: 'Leftover installer and app files in your temp folder. Files in use are skipped.',
       targets: async () => [{ dir: userTemp }]
     },
     {
-      id: 'temp-windows', label: 'Windows temp files (C:\\Windows\\Temp)', adminOnly: true, defaultOn: true,
+      id: 'temp-windows', label: 'Windows temp files (C:\\Windows\\Temp)', safety: 'Safe', adminOnly: true, defaultOn: true,
       description: 'System-wide temporary files. Needs administrator.',
       targets: async () => [{ dir: join(win, 'Temp') }]
     },
     {
-      id: 'prefetch', label: 'Prefetch files', adminOnly: true, defaultOn: true,
+      id: 'prefetch', label: 'Prefetch files', safety: 'Caution', adminOnly: true, defaultOn: true,
       description: 'Windows rebuilds these automatically. The first launch of some apps may be a little slower.',
       targets: async () => [{ dir: join(win, 'Prefetch'), filter: /\.pf$/i }]
     },
     {
-      id: 'thumbnails', label: 'Thumbnail and icon cache', adminOnly: false, defaultOn: true,
+      id: 'thumbnails', label: 'Thumbnail and icon cache', safety: 'Safe', adminOnly: false, defaultOn: true,
       description: 'Explorer picture and icon previews. Windows recreates them. Files Explorer is using are skipped.',
       targets: async () => [{ dir: join(local, 'Microsoft', 'Windows', 'Explorer'), filter: /^(thumbcache|iconcache).*\.db$/i }]
     },
     {
-      id: 'windows-update', label: 'Windows Update download cache', adminOnly: true, defaultOn: true,
+      id: 'windows-update', label: 'Windows Update download cache', safety: 'Caution', adminOnly: true, defaultOn: true,
       description: 'Already-installed update downloads in SoftwareDistribution\\Download.',
       targets: async () => [{ dir: join(win, 'SoftwareDistribution', 'Download') }]
     },
     {
-      id: 'crash-reports', label: 'Crash dumps and error reports', adminOnly: false, defaultOn: true,
+      id: 'crash-reports', label: 'Crash dumps and error reports', safety: 'Safe', adminOnly: false, defaultOn: true,
       description: 'Memory dumps and Windows Error Reporting files.',
       targets: async () => [
         { dir: join(local, 'CrashDumps') },
@@ -99,17 +100,33 @@ function categories() {
       ]
     },
     {
-      id: 'browser-cache', label: 'Browser caches (Chrome, Edge, Firefox)', adminOnly: false, defaultOn: false,
+      id: 'browser-cache', label: 'Browser caches (Chrome, Edge, Firefox)', safety: 'Caution', adminOnly: false, defaultOn: false,
       description: 'Cached web files only. Logins, history and bookmarks are kept. Close your browser first for best results.',
       targets: browserCacheTargets
     },
     {
-      id: 'recycle-bin', label: 'Recycle Bin', adminOnly: false, defaultOn: false, special: 'recycle',
+      id: 'recycle-bin', label: 'Recycle Bin', safety: 'Permanent', adminOnly: false, defaultOn: false, special: 'recycle',
       description: 'Permanently deletes everything in the Recycle Bin. This cannot be undone.'
     },
     {
-      id: 'dns-cache', label: 'DNS cache', adminOnly: false, defaultOn: true, special: 'dns',
+      id: 'dns-cache', label: 'DNS cache', safety: 'Safe', adminOnly: false, defaultOn: true, special: 'dns',
       description: 'Clears the saved DNS lookups. Nothing is deleted from disk.'
+    },
+    {
+      id: 'delivery-cache', label: 'Delivery Optimization cache', safety: 'Caution', adminOnly: true, defaultOn: false,
+      description: 'Windows update sharing cache. Windows can download needed data again. Needs administrator.',
+      targets: async () => [{ dir: join(programData, 'Microsoft', 'Windows', 'DeliveryOptimization', 'Cache') }]
+    },
+    {
+      id: 'shader-cache', label: 'DirectX shader caches', safety: 'Caution', adminOnly: false, defaultOn: false,
+      description: 'Graphics shader cache files. Games may stutter briefly while shaders are rebuilt.',
+      targets: async () => [
+        { dir: join(local, 'D3DSCache') },
+        { dir: join(local, 'NVIDIA', 'DXCache') },
+        { dir: join(local, 'NVIDIA', 'GLCache') },
+        { dir: join(local, 'AMD', 'DxCache') },
+        { dir: join(local, 'AMD', 'GLCache') }
+      ]
     }
   ];
 }
@@ -169,12 +186,7 @@ async function processTarget(target, stats, dryRun) {
   await walk(real, stats, { dryRun, filter: target.filter });
 }
 
-function runPowerShell(script) {
-  return new Promise((resolve, reject) => {
-    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
-      { windowsHide: true, maxBuffer: 4 * 1024 * 1024, timeout: 120000 }, (error, stdout) => error ? reject(error) : resolve(String(stdout || '')));
-  });
-}
+const runPowerShell = script => powershell.run(script, { timeout: 120000, strict: false });
 
 let adminCache = null;
 async function isAdmin() {
@@ -196,7 +208,7 @@ async function recycleInfo() {
 }
 
 function publicInfo(category, extra) {
-  return { id: category.id, label: category.label, description: category.description, adminOnly: category.adminOnly, defaultOn: category.defaultOn, ...extra };
+  return { id: category.id, label: category.label, safety: category.safety || 'Caution', description: category.description, adminOnly: category.adminOnly, defaultOn: category.defaultOn, ...extra };
 }
 
 async function scan() {
@@ -219,7 +231,7 @@ async function clean(id) {
   if (!category) return { id, ok: false, message: 'Unknown cleaning option.' };
   if (category.adminOnly && !(await isAdmin())) return { id, ok: false, message: 'Run Nexus as administrator to clean this.' };
   if (category.special === 'dns') {
-    return new Promise(resolve => execFile('ipconfig', ['/flushdns'], { windowsHide: true, timeout: 30000 },
+    return new Promise(resolve => execFile(path.win32.join(env('SystemRoot') || env('windir') || 'C:\\Windows', 'System32', 'ipconfig.exe'), ['/flushdns'], { windowsHide: true, timeout: 30000 },
       error => resolve({ id, ok: !error, files: 0, bytes: 0, skipped: 0, message: error ? 'DNS cache could not be cleared.' : 'DNS cache cleared.' })));
   }
   if (category.special === 'recycle') {

@@ -1,6 +1,6 @@
 {
   "name": "nexus-boost",
-  "version": "2.5.0",
+  "version": "2.5.1-test44",
   "description": "Nexus Windows Checker",
   "author": "Nexus",
   "repository": "https://github.com/OfficalNexus/Nexus-App",
@@ -16,7 +16,7 @@
   },
   "build": {
     "appId": "com.nexusboost.app",
-    "productName": "Nexus",
+    "productName": "Nexus-Test44",
     "asar": true,
     "files": [
       "main.js",
@@ -24,6 +24,9 @@
       "splash.js",
       "splash-preload.js",
       "splash.css",
+      "overlay.html",
+      "overlay.js",
+      "overlay-preload.js",
       "preload.js",
       "index.html",
       "styles.css",
@@ -33,14 +36,20 @@
       "cleaner.js",
       "update-config.js",
       "health.js",
+      "memory.js",
+      "system-info.js",
       "startup.js",
       "apps.js",
+      "gameguard.js",
+      "powershell.js",
       "assets/nexus-update-download.png",
+      "assets/nexus-logo-improved.png",
+      "assets/nexus-tray-icon.png",
       "assets/fonts/*",
       "package.json"
     ],
     "win": {
-      "icon": "assets/nexus-app-logo.ico",
+      "icon": "assets/nexus-app-logo-test.ico",
       "target": [
         {
           "target": "nsis",
@@ -52,14 +61,14 @@
       "requestedExecutionLevel": "requireAdministrator"
     },
     "nsis": {
-      "artifactName": "Nexus-Setup-${version}.exe",
+      "artifactName": "Nexus-Test44-Setup-${version}.exe",
       "oneClick": false,
       "perMachine": false,
       "allowElevation": false,
       "allowToChangeInstallationDirectory": true,
-      "installerIcon": "assets/nexus-app-logo.ico",
-      "uninstallerIcon": "assets/nexus-app-logo.ico",
-      "installerHeaderIcon": "assets/nexus-app-logo.ico",
+      "installerIcon": "assets/nexus-app-logo-test.ico",
+      "uninstallerIcon": "assets/nexus-app-logo-test.ico",
+      "installerHeaderIcon": "assets/nexus-app-logo-test.ico",
       "installerSidebar": "build/installerSidebar.bmp",
       "uninstallerSidebar": "build/uninstallerSidebar.bmp",
       "installerHeader": "build/installerHeader.bmp",
@@ -82,7 +91,8 @@
         "releaseType": "release"
       }
     ],
-    "copyright": "Copyright (c) 2026 Nexus"
+    "copyright": "Copyright (c) 2026 Nexus",
+    "executableName": "Nexus-Test44"
   },
   "dependencies": {
     "electron-updater": "^6.8.11"

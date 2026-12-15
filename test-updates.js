@@ -31,19 +31,23 @@ async function latestFor({ allowPrerelease, releases, stableTag, current = '2.2.
 (async () => {
   // ---- settings file ----
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-cfg-'));
-  assert.deepStrictEqual(updateConfig.loadConfig(dir), { betaUpdates: false, appUpdatesConsent: false }, 'missing file means stable');
-  updateConfig.saveConfig(dir, { betaUpdates: true, appUpdatesConsent: false });
-  assert.deepStrictEqual(updateConfig.loadConfig(dir), { betaUpdates: true, appUpdatesConsent: false });
-  updateConfig.saveConfig(dir, { betaUpdates: false, appUpdatesConsent: false });
-  assert.deepStrictEqual(updateConfig.loadConfig(dir), { betaUpdates: false, appUpdatesConsent: false });
+  assert.deepStrictEqual(updateConfig.loadConfig(dir), { betaUpdates: false, appUpdatesConsent: false, gameGuard: true, automaticUpdateChecks: false, startWithWindows: false, startMinimized: false, openAutomatically: true, closeToTray: false, rememberWindowBounds: false, showNotifications: true, openLastPage: false, pauseBackgroundWhileGaming: true, windowBounds: null }, 'missing file means stable and automatic checks off');
+  updateConfig.saveConfig(dir, { betaUpdates: true, appUpdatesConsent: false, gameGuard: true, automaticUpdateChecks: true });
+  assert.deepStrictEqual(updateConfig.loadConfig(dir), { betaUpdates: true, appUpdatesConsent: false, gameGuard: true, automaticUpdateChecks: true, startWithWindows: false, startMinimized: false, openAutomatically: true, closeToTray: false, rememberWindowBounds: false, showNotifications: true, openLastPage: false, pauseBackgroundWhileGaming: true, windowBounds: null });
+  updateConfig.saveConfig(dir, { betaUpdates: false, appUpdatesConsent: false, gameGuard: true });
+  assert.deepStrictEqual(updateConfig.loadConfig(dir), { betaUpdates: false, appUpdatesConsent: false, gameGuard: true, automaticUpdateChecks: false, startWithWindows: false, startMinimized: false, openAutomatically: true, closeToTray: false, rememberWindowBounds: false, showNotifications: true, openLastPage: false, pauseBackgroundWhileGaming: true, windowBounds: null });
   fs.writeFileSync(updateConfig.configPath(dir), '{ not json');
-  assert.deepStrictEqual(updateConfig.loadConfig(dir), { betaUpdates: false, appUpdatesConsent: false }, 'corrupt file falls back to stable');
-  fs.writeFileSync(updateConfig.configPath(dir), JSON.stringify({ betaUpdates: 'yes', appUpdatesConsent: 'yes' }));
-  assert.deepStrictEqual(updateConfig.loadConfig(dir), { betaUpdates: false, appUpdatesConsent: false }, 'only a real true enables beta');
+  assert.deepStrictEqual(updateConfig.loadConfig(dir), { betaUpdates: false, appUpdatesConsent: false, gameGuard: true, automaticUpdateChecks: false, startWithWindows: false, startMinimized: false, openAutomatically: true, closeToTray: false, rememberWindowBounds: false, showNotifications: true, openLastPage: false, pauseBackgroundWhileGaming: true, windowBounds: null }, 'corrupt file falls back to stable');
+  fs.writeFileSync(updateConfig.configPath(dir), JSON.stringify({ betaUpdates: 'yes' }));
+  assert.deepStrictEqual(updateConfig.loadConfig(dir), { betaUpdates: false, appUpdatesConsent: false, gameGuard: true, automaticUpdateChecks: false, startWithWindows: false, startMinimized: false, openAutomatically: true, closeToTray: false, rememberWindowBounds: false, showNotifications: true, openLastPage: false, pauseBackgroundWhileGaming: true, windowBounds: null }, 'only a real true enables beta');
   updateConfig.saveConfig(dir, { betaUpdates: false, appUpdatesConsent: true });
-  assert.deepStrictEqual(updateConfig.loadConfig(dir), { betaUpdates: false, appUpdatesConsent: true }, 'the winget consent is remembered');
-  updateConfig.saveConfig(dir, { betaUpdates: true, appUpdatesConsent: false });
+  assert.deepStrictEqual(updateConfig.loadConfig(dir), { betaUpdates: false, appUpdatesConsent: true, gameGuard: true, automaticUpdateChecks: false, startWithWindows: false, startMinimized: false, openAutomatically: true, closeToTray: false, rememberWindowBounds: false, showNotifications: true, openLastPage: false, pauseBackgroundWhileGaming: true, windowBounds: null }, 'the winget consent is remembered');
+  updateConfig.saveConfig(dir, { betaUpdates: true });
   assert.strictEqual(updateConfig.loadConfig(dir).appUpdatesConsent, false, 'saving without consent clears it');
+  updateConfig.saveConfig(dir, { betaUpdates: false, gameGuard: false });
+  assert.strictEqual(updateConfig.loadConfig(dir).gameGuard, false, 'game awareness can be turned off and stays off');
+  updateConfig.saveConfig(dir, { betaUpdates: false });
+  assert.strictEqual(updateConfig.loadConfig(dir).gameGuard, true, 'game awareness is on unless it was turned off');
   fs.rmSync(dir, { recursive: true, force: true });
 
   // ---- staged rollout ----

@@ -50,6 +50,7 @@ assert.strictEqual(startup.isSensitive({ name: 'Antivirus Tray', path: 'C:\\Prog
     const code = `$e=$null;$t=$null;[void][System.Management.Automation.Language.Parser]::ParseFile('${file.replace(/\\/g, '/')}',[ref]$t,[ref]$e);if($e.Count){$e|%{Write-Output ('ERR '+$_.Extent.StartLineNumber+': '+$_.Message)};exit 1}`;
     execFileSync('pwsh', ['-NoProfile', '-Command', code], { stdio: 'pipe' });
   };
+  assert.ok(!startup.SCRIPTS.list.includes('"') && !startup.SCRIPTS.set.includes('"'), 'startup scripts have no double quotes');
   parse('list', startup.PS_PREFIX + startup.SCRIPTS.list);
   parse('set', startup.PS_PREFIX + startup.SCRIPTS.set);
 

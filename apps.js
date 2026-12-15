@@ -30,13 +30,16 @@ function cleanLine(line) {
 // spaces, so this works in any Windows language and does not depend on the header words.
 function parseUpgradeTable(output) {
   const lines = String(output || '').split('\n').map(cleanLine);
-  const dashIndex = lines.findIndex(line => /^-{5,}$/.test(line.trim()));
+  const dashIndex = lines.findIndex(line => /^[\-\u2500\u2501\u2504\u2505\u2508\u2509]{5,}$/.test(line.trim()));
   if (dashIndex < 1) return { entries: [], foundTable: false };
   let headerIndex = dashIndex - 1;
   while (headerIndex >= 0 && lines[headerIndex].trim() === '') headerIndex--;
   if (headerIndex < 0) return { entries: [], foundTable: false };
-  const columns = lines[headerIndex].trim().split(/\s{2,}/).length;
-  if (columns < 4 || columns > 5) return { entries: [], foundTable: false };
+  const header = lines[headerIndex].trim();
+  const paddedColumns = header.split(/\s{2,}/).length;
+  const compactColumns = header.split(/\s+/).length;
+  const columns = paddedColumns >= 4 && paddedColumns <= 5 ? paddedColumns : compactColumns;
+  if (columns < 4 || columns > 8) return { entries: [], foundTable: false };
 
   const entries = [];
   const seen = new Set();
@@ -44,7 +47,30 @@ function parseUpgradeTable(output) {
     const row = lines[index].trim();
     if (row === '') break; // a second table (for example apps that need explicit targeting) is ignored
     const parts = row.split(/\s{2,}/);
-    if (parts.length < columns - 1) break; // the "N upgrades available." line has no columns
+    if (parts.length < columns - 1) {
+      // Some winget builds/locales collapse table padding to single spaces. Find the package ID
+      // and read the two version fields from the right instead of trusting column spacing.
+      const tokens = row.split(/\s+/);
+      const idCandidates = tokens.map((token, tokenIndex) => ({ token, tokenIndex })).filter(({ token, tokenIndex }) => tokenIndex > 0 && ID_PATTERN.test(token));
+      const idMatch = idCandidates.find(({ token }) => token.includes('.') || token.includes('+')) || idCandidates[0];
+      const idIndex = idMatch ? idMatch.tokenIndex : -1;
+      if (idIndex < 1 || tokens.length - idIndex < 3) break; // footer such as "4 upgrades available."
+      const tail = tokens.slice(idIndex + 1);
+      const source = tail.length >= 3 && SOURCE_PATTERN.test(tail[tail.length - 1]) ? tail[tail.length - 1] : '';
+      const name = tokens.slice(0, idIndex).join(' ');
+      const id = tokens[idIndex];
+      const version = tail[0];
+      const available = tail[1];
+      const cleanVersion = value => String(value).replace(/^[<>]\s*/, '');
+      const cut = name.includes('\u2026') || id.includes('\u2026');
+      const canUpdate = !cut && ID_PATTERN.test(id) && (!source || SOURCE_PATTERN.test(source));
+      const key = `${id}|${source}`;
+      if (!seen.has(key) && name && version && available) {
+        seen.add(key);
+        entries.push({ id, name, source, version: cleanVersion(version), available: cleanVersion(available), canUpdate, note: canUpdate ? '' : (cut ? 'The name was cut off, so Nexus will not update this one. Use \"winget upgrade\" in Terminal.' : 'This kind of app has to be updated in Windows Settings or in the app itself.') });
+      }
+      continue;
+    }
     // A row whose Source cell is empty has one part fewer than the header. Read it as having no source.
     const width = parts.length === columns - 1 && columns === 5 ? 4 : columns;
     const tail = parts.slice(parts.length - (width - 1));
@@ -63,6 +89,53 @@ function parseUpgradeTable(output) {
     });
   }
   return { entries, foundTable: true };
+}
+
+
+function parseUpgradeJson(output) {
+  const text = String(output || '').trim();
+  if (!text) return { entries: [], foundJson: false };
+  const candidates = [text];
+  const firstObject = Math.min(...[text.indexOf('{'), text.indexOf('[')].filter(index => index >= 0));
+  if (Number.isFinite(firstObject) && firstObject > 0) candidates.push(text.slice(firstObject));
+  let value = null;
+  for (const candidate of candidates) {
+    try { value = JSON.parse(candidate); break; } catch (_) { /* winget may prefix JSON with status text */ }
+  }
+  if (value === null) {
+    for (const line of text.split(/\r?\n/)) {
+      try { value = JSON.parse(line); break; } catch (_) { /* try the next JSON line */ }
+    }
+  }
+  if (value === null) return { entries: [], foundJson: false };
+  const entries = [];
+  const seen = new Set();
+  const keyOf = object => Object.keys(object).reduce((map, key) => { map[key.toLowerCase().replace(/[^a-z]/g, '')] = object[key]; return map; }, {});
+  const visit = node => {
+    if (Array.isArray(node)) { node.forEach(visit); return; }
+    if (!node || typeof node !== 'object') return;
+    const fields = keyOf(node);
+    const id = fields.packageidentifier || fields.packageid || fields.id || fields.identifier;
+    const name = fields.name || fields.packagename || fields.displayname;
+    const version = fields.installedversion || fields.version || fields.packageversion;
+    const available = fields.availableversion || fields.upgradeversion || fields.latestversion;
+    const source = fields.source || fields.sourcename || '';
+    if (typeof id === 'string' && typeof version === 'string' && typeof available === 'string' && ID_PATTERN.test(id)) {
+      const clean = value => String(value).replace(/^[<>]\s*/, '');
+      const cut = String(name || '').includes('\u2026') || id.includes('\u2026');
+      const sourceText = typeof source === 'string' ? source : '';
+      const canUpdate = !cut && (!sourceText || SOURCE_PATTERN.test(sourceText));
+      const key = `${id}|${sourceText}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        entries.push({ id, name: String(name || id), source: sourceText, version: clean(version), available: clean(available), canUpdate,
+          note: canUpdate ? '' : (cut ? 'The name was cut off, so Nexus will not update this one. Use "winget upgrade" in Terminal.' : 'This kind of app has to be updated in Windows Settings or in the app itself.') });
+      }
+    }
+    Object.values(node).forEach(value => { if (value && typeof value === 'object') visit(value); });
+  };
+  visit(value);
+  return { entries, foundJson: true };
 }
 
 function parsePercent(text) {
@@ -139,15 +212,31 @@ function invalidate() { cache = null; }
 async function check({ accept = false, force = false, timeout = 180000 } = {}) {
   if (process.platform !== 'win32') return { supported: false, entries: [], message: 'App updates are available in the Windows build.' };
   if (!force && cache && Date.now() - cache.time < CACHE_MS) return cache.result;
-  const base = ['upgrade'];
+  const base = ['upgrade', '--include-unknown'];
   if (accept) base.push('--accept-source-agreements');
   let run = await runWinget([...base, '--disable-interactivity'], { timeout });
   if (!run.missing && !run.timedOut && run.code !== 0 && !parseUpgradeTable(run.output).foundTable && /disable-interactivity/i.test(run.output || '')) {
     run = await runWinget(base, { timeout }); // very old winget that does not know that option
   }
+  // Newer winget versions expose the same data through `list --upgrade-available`; use it
+  // when the upgrade table is absent or could not be parsed. This catches Store apps and
+  // builds whose table padding/localization differs from the normal upgrade command.
+  let parsed = parseUpgradeTable(run.output);
+  if (!run.missing && !run.timedOut && !parsed.entries.length) {
+    const jsonArgs = ['list', '--upgrade-available', '--output', 'json'];
+    if (accept) jsonArgs.push('--accept-source-agreements');
+    const jsonRun = await runWinget([...jsonArgs, '--disable-interactivity'], { timeout });
+    const json = parseUpgradeJson(jsonRun.output);
+    if (json.entries.length) { run = jsonRun; parsed = json; }
+  }
+  if (!run.missing && !run.timedOut && !parsed.entries.length && !parsed.foundTable && !parsed.foundJson) {
+    const listArgs = ['list', '--upgrade-available'];
+    if (accept) listArgs.push('--accept-source-agreements');
+    const listRun = await runWinget([...listArgs, '--disable-interactivity'], { timeout });
+    if (!listRun.missing && !listRun.timedOut) { run = listRun; parsed = parseUpgradeTable(run.output); }
+  }
   if (run.missing) return { supported: true, missing: true, entries: [], message: 'Windows Package Manager (winget) was not found on this PC. Install or repair "App Installer" from the Microsoft Store.' };
   if (run.timedOut) return { supported: true, error: true, entries: [], message: 'winget took too long to answer. Please try again.' };
-  const parsed = parseUpgradeTable(run.output);
   const code = typeof run.code === 'number' ? run.code >>> 0 : null;
   if (!parsed.foundTable && code !== 0 && code !== CODE.NO_APPLICATIONS_FOUND) {
     const hex = code === null ? 'unknown' : `0x${code.toString(16).toUpperCase()}`;
@@ -187,4 +276,4 @@ async function update(id, onProgress = () => {}) {
   }
 }
 
-module.exports = { check, update, invalidate, parseUpgradeTable, parsePercent, describeExit, ID_PATTERN, CODE };
+module.exports = { check, update, invalidate, parseUpgradeTable, parseUpgradeJson, parsePercent, describeExit, ID_PATTERN, CODE };

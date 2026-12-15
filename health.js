@@ -6,7 +6,8 @@
 // JavaScript so they can be tested on any computer. If a check cannot run, it reports "unknown".
 // It never pretends that something is fine.
 const os = require('os');
-const { execFile } = require('child_process');
+const path = require('path');
+const powershell = require('./powershell');
 const cleaner = require('./cleaner');
 const startup = require('./startup');
 const apps = require('./apps');
@@ -207,7 +208,8 @@ function evalJunk(bytes) {
 // ---------------------------------------------------------------------------------------------
 // PowerShell (gathers raw facts only)
 // ---------------------------------------------------------------------------------------------
-const PS_PREFIX = "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }\n";
+// All PowerShell goes through powershell.js (full Windows path, no Bypass or EncodedCommand flags).
+const PS_PREFIX = powershell.PREFIX_STRICT;
 
 const SCRIPTS = {
   disks: "ConvertTo-Json -InputObject @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { [pscustomobject]@{ name = [string]$_.DeviceID; size = [double]$_.Size; free = [double]$_.FreeSpace } }) -Compress",
@@ -242,17 +244,7 @@ const SCRIPTS = {
   ].join('\n')
 };
 
-function runPowerShell(script, timeout = 90000) {
-  const encoded = Buffer.from(PS_PREFIX + script, 'utf16le').toString('base64');
-  return new Promise((resolve, reject) => {
-    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
-      { windowsHide: true, timeout, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8' },
-      (error, stdout, stderr) => {
-        if (error) { const message = String(stderr || error.message || 'failed').trim().split('\n')[0].slice(0, 160); reject(new Error(message)); return; }
-        resolve(String(stdout || '').replace(/^\uFEFF/, '').trim());
-      });
-  });
-}
+const runPowerShell = (script, timeout = 90000) => powershell.run(script, { timeout, strict: true });
 
 async function fetchJson(key, timeout) {
   const output = await runPowerShell(SCRIPTS[key], timeout);
@@ -340,7 +332,7 @@ const OPEN_TARGETS = Object.freeze({
   'windows-update': { uri: 'ms-settings:windowsupdate' },
   storage: { uri: 'ms-settings:storagesense' },
   security: { uri: 'windowsdefender:' },
-  'device-manager': { exe: 'mmc.exe', args: ['devmgmt.msc'] }
+  'device-manager': { exe: path.win32.join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32', 'mmc.exe'), args: ['devmgmt.msc'] }
 });
 
 module.exports = {

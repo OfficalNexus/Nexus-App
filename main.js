@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Tray, Menu, nativeImage, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -10,6 +10,10 @@ const updateConfig = require('./update-config');
 const health = require('./health');
 const startup = require('./startup');
 const apps = require('./apps');
+const powershell = require('./powershell');
+const gameguard = require('./gameguard');
+const memory = require('./memory');
+const systemInfo = require('./system-info');
 
 // ---- Auto-update (electron-updater, GitHub Releases) ----------------------
 // Flow: check -> download in the background -> "Install and restart" -> silent
@@ -48,8 +52,32 @@ autoUpdater.on('error', error => setUpdateState({ status: 'error', message: erro
 // New versions are first published on GitHub as a pre-release. People with Beta updates on can see
 // pre-releases, everyone else only sees the latest full release. Promoting the release makes it public.
 let appConfig = { ...updateConfig.DEFAULTS };
+let mainWindow = null;
+let tray = null;
+let overlayWindow = null;
+let overlayTimer = null;
+let overlayInFlight = false;
+let overlayMoving = false;
+let overlaySettings = { cpu: true, memory: true, gpu: true, fps: false, temperature: false };
+let overlayOpacity = 0.92;
+let overlayBoundsTimer = 0;
+let isQuitting = false;
+const startupLaunch = process.argv.includes('--nexus-startup');
+const launchHidden = () => startupLaunch && appConfig.startMinimized === true && appConfig.openAutomatically !== true;
 function applyUpdateChannel() {
   autoUpdater.allowPrerelease = appConfig.betaUpdates === true;
+}
+
+// Background checks wait while a game is running, so an update download never competes with a game for the network.
+let backgroundRetry = null;
+async function backgroundUpdateCheck() {
+  clearTimeout(backgroundRetry);
+  if (appConfig.automaticUpdateChecks !== true) return;
+  if (appConfig.pauseBackgroundWhileGaming !== false && appConfig.gameGuard !== false) {
+    const game = await gameguard.detect({ force: true });
+    if (game.running) { backgroundRetry = setTimeout(backgroundUpdateCheck, 30 * 60 * 1000); return; }
+  }
+  await checkForUpdates();
 }
 
 async function checkForUpdates() {
@@ -68,7 +96,7 @@ function scanWindowsDevices() {
 $mouseWords = '(?i)(mouse|touchpad|trackpad)'
 $keyboardWords = '(?i)(keyboard|keypad|typing)'
 Get-PnpDevice -PresentOnly | ForEach-Object {
-  $label = "$($_.FriendlyName) $($_.InstanceId)"
+  $label = ([string]$_.FriendlyName + ' ' + [string]$_.InstanceId)
   $category = $null
   if ($_.Class -eq 'Mouse' -or $label -match $mouseWords) { $category = 'Mouse' }
   elseif ($_.Class -eq 'Keyboard' -or $label -match $keyboardWords) { $category = 'Keyboard' }
@@ -78,8 +106,7 @@ Get-PnpDevice -PresentOnly | ForEach-Object {
   }
 } | Sort-Object Class,FriendlyName,InstanceId | ConvertTo-Json -Compress`;
   return new Promise(resolve => {
-    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], { windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (error, stdout) => {
-      if (error) return resolve({ devices: [], message: error.message });
+    powershell.run(script, { timeout: 60000, strict: false }).then(stdout => {
       try {
         const parsed = JSON.parse(stdout || '[]');
         const list = Array.isArray(parsed) ? parsed : [parsed];
@@ -93,7 +120,7 @@ Get-PnpDevice -PresentOnly | ForEach-Object {
         }).map(item => ({ className: item.Class || 'Other', name: item.FriendlyName, status: item.Status || 'Unknown', instanceId: item.InstanceId || '', problemCode: item.ProblemCode ?? 0 }));
         resolve({ devices, message: devices.length ? '' : 'No supported mouse, keyboard, or controller was found.' });
       } catch (_) { resolve({ devices: [], message: 'Windows returned an unreadable device list.' }); }
-    });
+    }).catch(() => resolve({ devices: [], message: 'Windows could not list the devices.' }));
   });
 }
 
@@ -103,9 +130,9 @@ app.setName('Nexus');
 // ---- Startup screen ---------------------------------------------------------
 // The loading bar follows real startup steps (interface, permissions, update check). SPLASH_MIN_MS is only a
 // floor so the screen never flashes past; change it here if you want the startup screen shorter or longer.
-const SPLASH_MIN_MS = 6000;
-const SPLASH_EXIT_MS = 420;
-const SPLASH_FAILSAFE_MS = 25000;
+const SPLASH_MIN_MS = 2500;
+const SPLASH_EXIT_MS = 280;
+const SPLASH_FAILSAFE_MS = 15000;
 let splashWindow = null;
 let splashStartedAt = 0;
 let splashLast = null;
@@ -130,7 +157,7 @@ function createSplashWindow() {
     maximizable: false,
     skipTaskbar: true,
     alwaysOnTop: true,
-    backgroundColor: '#080a17',
+    backgroundColor: '#111315',
     webPreferences: {
       preload: path.join(__dirname, 'splash-preload.js'),
       contextIsolation: true,
@@ -142,7 +169,7 @@ function createSplashWindow() {
   splash.webContents.on('will-navigate', event => event.preventDefault());
   splash.loadFile('splash.html');
   splash.once('ready-to-show', () => {
-    if (!splash.isDestroyed()) splash.show();
+    if (!splash.isDestroyed() && !launchHidden()) splash.show();
   });
   splash.on('closed', () => {
     if (splashWindow === splash) splashWindow = null;
@@ -169,7 +196,7 @@ function closeSplash() {
 function finishStartupSplash(win) {
   if (startupFinished) return;
   startupFinished = true;
-  const show = () => { if (!win.isDestroyed()) win.show(); };
+  const show = () => { if (!win.isDestroyed() && !launchHidden()) win.show(); };
   if (!splashWindow || splashWindow.isDestroyed()) { show(); return; }
   // Let the bar reach 100% and rest there for a moment before the app opens.
   const wait = Math.max(0, SPLASH_MIN_MS - (Date.now() - splashStartedAt)) + 450;
@@ -178,6 +205,122 @@ function finishStartupSplash(win) {
     splashWindow.webContents.send('splash:exit');
     setTimeout(() => { show(); closeSplash(); }, SPLASH_EXIT_MS);
   }, wait);
+}
+
+function createTray(win) {
+  if (tray || !win || win.isDestroyed()) return;
+  try {
+    const icon = nativeImage.createFromPath(path.join(__dirname, 'assets', 'nexus-tray-icon.png'));
+    tray = new Tray(icon);
+    tray.setToolTip('Nexus — Windows Checker');
+    const showWindow = () => { if (win.isDestroyed()) return; win.show(); win.focus(); };
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'Open Nexus', click: showWindow },
+      { type: 'separator' },
+      { label: 'Exit Nexus', click: () => { isQuitting = true; app.quit(); } }
+    ]));
+    tray.on('click', showWindow);
+  } catch (_) { tray = null; }
+}
+
+async function pushOverlayMetrics() {
+  if (!overlayWindow || overlayWindow.isDestroyed() || overlayInFlight) return;
+  overlayInFlight = true;
+  try { overlayWindow.webContents.send('overlay:metrics', await systemInfo.live()); } catch (_) { /* Overlay is optional. */ }
+  finally { overlayInFlight = false; }
+}
+
+function defaultOverlayPosition() {
+  const area = screen.getPrimaryDisplay().workArea;
+  return { x: Math.round(area.x + area.width - 390 - 24), y: area.y + 24 };
+}
+
+function showOverlay() {
+  if (overlayWindow && !overlayWindow.isDestroyed()) { overlayWindow.setFocusable(overlayMoving); overlayWindow.showInactive(); overlayWindow.setIgnoreMouseEvents(!overlayMoving, { forward: true }); overlayWindow.webContents.send('overlay:opacity', overlayOpacity); pushOverlayMetrics(); return true; }
+  const saved = appConfig.overlayBounds;
+  const position = saved && Number.isFinite(saved.x) && Number.isFinite(saved.y) ? { x: saved.x, y: saved.y } : defaultOverlayPosition();
+  overlayWindow = new BrowserWindow({
+    width: 390,
+    height: 112,
+    x: position.x,
+    y: position.y,
+    title: '',
+    frame: false,
+    transparent: true,
+    resizable: false,
+    movable: true,
+    focusable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    show: false,
+    hasShadow: false,
+    backgroundColor: '#00000000',
+    webPreferences: {
+      preload: path.join(__dirname, 'overlay-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  });
+  overlayWindow.setAlwaysOnTop(true, 'floating');
+  overlayWindow.setTitle('');
+  overlayWindow.setIgnoreMouseEvents(!overlayMoving, { forward: true });
+  overlayWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  overlayWindow.loadFile('overlay.html');
+  overlayWindow.once('ready-to-show', () => { if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.showInactive(); });
+  overlayWindow.on('move', () => {
+    clearTimeout(overlayBoundsTimer);
+    overlayBoundsTimer = setTimeout(() => {
+      if (!overlayWindow || overlayWindow.isDestroyed()) return;
+      const bounds = overlayWindow.getBounds();
+      appConfig = { ...appConfig, overlayBounds: { x: bounds.x, y: bounds.y } };
+      try { updateConfig.saveConfig(app.getPath('userData'), appConfig); } catch (_) { /* Position saving is optional. */ }
+    }, 180);
+  });
+  overlayWindow.on('closed', () => { clearInterval(overlayTimer); overlayTimer = null; overlayInFlight = false; overlayMoving = false; overlayWindow = null; });
+  clearInterval(overlayTimer);
+  overlayTimer = setInterval(pushOverlayMetrics, 500);
+  pushOverlayMetrics();
+  overlayWindow.webContents.once('did-finish-load', () => { overlayWindow.webContents.send('overlay:settings', overlaySettings); overlayWindow.webContents.send('overlay:opacity', overlayOpacity); });
+  return true;
+}
+
+function hideOverlay() {
+  clearInterval(overlayTimer);
+  overlayTimer = null;
+  overlayInFlight = false;
+  overlayMoving = false;
+  if (overlayWindow && !overlayWindow.isDestroyed()) {
+    overlayWindow.setIgnoreMouseEvents(true, { forward: true });
+    overlayWindow.setFocusable(false);
+    overlayWindow.destroy();
+  }
+  overlayWindow = null;
+  return true;
+}
+
+function setOverlayMoving(enabled) {
+  overlayMoving = Boolean(enabled);
+  if (overlayWindow && !overlayWindow.isDestroyed()) {
+    overlayWindow.setFocusable(overlayMoving);
+    overlayWindow.setIgnoreMouseEvents(!overlayMoving, { forward: true });
+    if (overlayMoving) overlayWindow.focus();
+    else { overlayWindow.blur(); }
+  }
+  return { moving: overlayMoving };
+}
+
+function resetOverlayPosition() {
+  const position = defaultOverlayPosition();
+  appConfig = { ...appConfig, overlayBounds: position };
+  try { updateConfig.saveConfig(app.getPath('userData'), appConfig); } catch (_) { /* Position saving is optional. */ }
+  if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.setPosition(position.x, position.y);
+  return true;
+}
+
+function applyStartupLoginItem() {
+  try { app.setLoginItemSettings({ openAtLogin: appConfig.startWithWindows === true, args: ['--nexus-startup'] }); }
+  catch (_) { /* Login-item registration is optional on unsupported environments. */ }
 }
 
 function updateStartupDetail() {
@@ -192,24 +335,34 @@ function updateStartupDetail() {
 async function runStartupSequence(win) {
   try {
     splashProgress('permissions', 54, 72, 'Checking Windows permissions', 'Making sure Nexus can clean system folders');
-    await withTimeout(cleaner.isAdmin(), 6000);
-    splashProgress('updates', 74, 94, 'Checking for updates', app.isPackaged ? 'Contacting the Nexus update feed' : 'Update checks are off in development builds');
-    await withTimeout(app.isPackaged ? checkForUpdates() : new Promise(resolve => setTimeout(resolve, 500)), 9000);
-    splashProgress('updates', 94, 96, 'Update check complete', updateStartupDetail());
-    await new Promise(resolve => setTimeout(resolve, 350));
+    const [, game] = await Promise.all([
+      withTimeout(cleaner.isAdmin(), 6000),
+      appConfig.gameGuard !== false ? withTimeout(gameguard.detect(), 8000) : Promise.resolve(null)
+    ]);
+    if (game && game.running) {
+      splashProgress('updates', 74, 96, 'Update check skipped', 'A game is running, so Nexus will not use your network or disk right now');
+      await new Promise(resolve => setTimeout(resolve, 600));
+    } else {
+      splashProgress('updates', 74, 94, appConfig.automaticUpdateChecks === true ? 'Checking for updates' : 'Automatic update checks off', appConfig.automaticUpdateChecks === true && app.isPackaged ? 'Contacting the Nexus update feed' : 'Use the update button whenever you want to check');
+      await withTimeout(app.isPackaged && appConfig.automaticUpdateChecks === true ? checkForUpdates() : new Promise(resolve => setTimeout(resolve, 180)), 3000);
+      splashProgress('updates', 94, 96, 'Update check complete', updateStartupDetail());
+      await new Promise(resolve => setTimeout(resolve, 350));
+    }
   } catch (_) { /* Startup steps are informational. The app opens either way. */ }
   splashProgress('ready', 100, 100, 'Ready', 'Opening Nexus');
   finishStartupSplash(win);
 }
 
 function createWindow() {
+  const remembered = appConfig.rememberWindowBounds === true ? appConfig.windowBounds : null;
   const win = new BrowserWindow({
-    width: 1220,
-    height: 860,
+    width: remembered?.width || 1220,
+    height: remembered?.height || 860,
+    ...(remembered && Number.isFinite(remembered.x) && Number.isFinite(remembered.y) ? { x: remembered.x, y: remembered.y } : {}),
     minWidth: 900,
     minHeight: 640,
     title: 'Nexus — Windows Checker',
-    backgroundColor: '#080a17',
+    backgroundColor: '#111315',
     show: false,
     autoHideMenuBar: true,
     frame: false,
@@ -223,22 +376,44 @@ function createWindow() {
       sandbox: true
     }
   });
+  mainWindow = win;
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', event => event.preventDefault());
   win.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  win.webContents.on('console-message', (_event, level, message, line, sourceId) => { if (level >= 2) console.error(`[Nexus renderer] ${sourceId}:${line} ${message}`); });
+  win.webContents.on('render-process-gone', (_event, details) => { console.error(`[Nexus renderer process] ${details.reason || 'unknown'} ${details.exitCode ?? ''}`); });
+  win.on('close', event => {
+    if (appConfig.closeToTray === true && !isQuitting) {
+      event.preventDefault();
+      win.hide();
+    }
+  });
+  let boundsTimer = 0;
+  const rememberBounds = () => {
+    if (appConfig.rememberWindowBounds !== true || win.isDestroyed()) return;
+    clearTimeout(boundsTimer);
+    boundsTimer = setTimeout(() => {
+      if (win.isDestroyed()) return;
+      appConfig = { ...appConfig, windowBounds: win.getBounds() };
+      try { updateConfig.saveConfig(app.getPath('userData'), appConfig); } catch (_) { /* Optional convenience only. */ }
+    }, 250);
+  };
+  win.on('resize', rememberBounds);
+  win.on('move', rememberBounds);
   win.loadFile('index.html');
   win.webContents.once('did-finish-load', () => {
-    if (!splashWindow || splashWindow.isDestroyed()) { startupFinished = true; if (!win.isDestroyed()) win.show(); return; }
+    if (!splashWindow || splashWindow.isDestroyed()) { startupFinished = true; if (!win.isDestroyed() && !launchHidden()) win.show(); return; }
     splashProgress('interface', 54, 54, 'Interface loaded', 'Fonts, pages and settings are ready');
     runStartupSequence(win);
   });
   win.webContents.on('did-fail-load', () => {
     startupFinished = true;
     closeSplash();
-    if (!win.isDestroyed()) win.show();
+    if (!win.isDestroyed() && !launchHidden()) win.show();
   });
   // Last resort: never leave anyone stuck on the startup screen.
   setTimeout(() => finishStartupSplash(win), SPLASH_FAILSAFE_MS);
+  win.on('closed', () => { if (mainWindow === win) mainWindow = null; });
   return win;
 }
 
@@ -263,7 +438,73 @@ app.whenReady().then(() => {
   });
   ipcMain.handle('app:check-update', () => checkForUpdates());
   ipcMain.handle('app:update-state', () => updateState);
-  ipcMain.handle('updates:get-config', () => ({ beta: appConfig.betaUpdates === true }));
+  ipcMain.handle('updates:get-config', () => ({ beta: appConfig.betaUpdates === true, automatic: appConfig.automaticUpdateChecks === true }));
+  ipcMain.handle('updates:set-automatic', (_event, enabled) => {
+    const previous = appConfig;
+    appConfig = { ...appConfig, automaticUpdateChecks: enabled === true };
+    try { updateConfig.saveConfig(app.getPath('userData'), appConfig); }
+    catch (_) { appConfig = previous; return { ok: false, automatic: previous.automaticUpdateChecks === true }; }
+    return { ok: true, automatic: appConfig.automaticUpdateChecks === true };
+  });
+  ipcMain.handle('startup:get-preferences', () => ({
+    startWithWindows: appConfig.startWithWindows === true,
+    startMinimized: appConfig.startMinimized === true,
+    openAutomatically: appConfig.openAutomatically !== false,
+    closeToTray: appConfig.closeToTray === true
+  }));
+  ipcMain.handle('startup:set-preferences', (_event, preferences) => {
+    const previous = appConfig;
+    const next = preferences && typeof preferences === 'object' ? preferences : {};
+    appConfig = {
+      ...appConfig,
+      startWithWindows: next.startWithWindows === true,
+      startMinimized: next.startMinimized === true,
+      openAutomatically: next.openAutomatically !== false,
+      closeToTray: next.closeToTray === true
+    };
+    try {
+      updateConfig.saveConfig(app.getPath('userData'), appConfig);
+      applyStartupLoginItem();
+      return { ok: true, startWithWindows: appConfig.startWithWindows, startMinimized: appConfig.startMinimized, openAutomatically: appConfig.openAutomatically, closeToTray: appConfig.closeToTray };
+    } catch (_) {
+      appConfig = previous;
+      applyStartupLoginItem();
+      return { ok: false, startWithWindows: previous.startWithWindows === true, startMinimized: previous.startMinimized === true, openAutomatically: previous.openAutomatically !== false, closeToTray: previous.closeToTray === true };
+    }
+  });
+  ipcMain.handle('general:get-preferences', () => ({
+    rememberWindowBounds: appConfig.rememberWindowBounds === true,
+    showNotifications: appConfig.showNotifications !== false,
+    openLastPage: appConfig.openLastPage === true,
+    pauseBackgroundWhileGaming: appConfig.pauseBackgroundWhileGaming !== false
+  }));
+  ipcMain.handle('general:set-preferences', (_event, preferences) => {
+    const previous = appConfig;
+    const next = preferences && typeof preferences === 'object' ? preferences : {};
+    appConfig = { ...appConfig, rememberWindowBounds: next.rememberWindowBounds === true, showNotifications: next.showNotifications !== false, openLastPage: next.openLastPage === true, pauseBackgroundWhileGaming: next.pauseBackgroundWhileGaming !== false };
+    try {
+      updateConfig.saveConfig(app.getPath('userData'), appConfig);
+      return { ok: true, rememberWindowBounds: appConfig.rememberWindowBounds, showNotifications: appConfig.showNotifications, openLastPage: appConfig.openLastPage, pauseBackgroundWhileGaming: appConfig.pauseBackgroundWhileGaming };
+    } catch (_) {
+      appConfig = previous;
+      return { ok: false, rememberWindowBounds: previous.rememberWindowBounds === true, showNotifications: previous.showNotifications !== false, openLastPage: previous.openLastPage === true, pauseBackgroundWhileGaming: previous.pauseBackgroundWhileGaming !== false };
+    }
+  });
+  ipcMain.handle('general:reset', () => {
+    appConfig = { ...updateConfig.DEFAULTS };
+    try { updateConfig.saveConfig(app.getPath('userData'), appConfig); applyStartupLoginItem(); return { ok: true }; }
+    catch (_) { return { ok: false }; }
+  });
+  // Game awareness: reads which programs are running (like Task Manager) so heavy tasks can wait. It never touches a game.
+  ipcMain.handle('game:get', () => ({ enabled: appConfig.gameGuard !== false }));
+  ipcMain.handle('game:set', (_event, enabled) => {
+    const previous = appConfig;
+    appConfig = { ...appConfig, gameGuard: enabled === true };
+    try { updateConfig.saveConfig(app.getPath('userData'), appConfig); }
+    catch (_) { appConfig = previous; return { ok: false, enabled: previous.gameGuard !== false }; }
+    return { ok: true, enabled: appConfig.gameGuard !== false };
+  });
+  ipcMain.handle('game:detect', (_event, force) => (appConfig.gameGuard === false ? { supported: true, running: false, games: [], antiCheat: false, off: true } : gameguard.detect({ force: force === true })));
   ipcMain.handle('updates:set-beta', async (_event, enabled) => {
     const previous = appConfig;
     appConfig = { ...appConfig, betaUpdates: enabled === true };
@@ -281,6 +522,41 @@ app.whenReady().then(() => {
     return true;
   });
   ipcMain.handle('devices:scan', () => scanWindowsDevices());
+  ipcMain.handle('system:info', () => systemInfo.info());
+  ipcMain.handle('system:live', () => systemInfo.live());
+  ipcMain.handle('overlay:show', () => showOverlay());
+  ipcMain.handle('overlay:hide', () => hideOverlay());
+  ipcMain.handle('overlay:move', (_event, enabled) => setOverlayMoving(enabled));
+  ipcMain.handle('overlay:settings', () => ({ ...overlaySettings }));
+  ipcMain.handle('overlay:set-settings', (_event, settings) => {
+    if (settings && typeof settings === 'object') overlaySettings = { ...overlaySettings, ...Object.fromEntries(Object.keys(overlaySettings).map(key => [key, settings[key] === true])) };
+    if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.webContents.send('overlay:settings', overlaySettings);
+    return { ...overlaySettings };
+  });
+  ipcMain.handle('overlay:opacity', () => overlayOpacity);
+  ipcMain.handle('overlay:set-opacity', (_event, value) => {
+    const number = Number(value);
+    if (Number.isFinite(number)) overlayOpacity = Math.max(0.05, Math.min(1, number));
+    if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.webContents.send('overlay:opacity', overlayOpacity);
+    return overlayOpacity;
+  });
+  ipcMain.handle('overlay:default-position', () => resetOverlayPosition());
+  ipcMain.handle('overlay:state', () => ({ visible: Boolean(overlayWindow && !overlayWindow.isDestroyed() && overlayWindow.isVisible()), moving: overlayMoving, opacity: overlayOpacity, settings: { ...overlaySettings } }));
+  ipcMain.handle('memory:stats', () => memory.stats());
+  ipcMain.handle('memory:trim', async () => {
+    if (appConfig.gameGuard !== false) {
+      const game = await gameguard.detect({ force: true });
+      if (game && game.running) return { ok: false, paused: true, message: 'Memory trimming is paused while a game is running.' };
+    }
+    return memory.trimIdleApps();
+  });
+  ipcMain.handle('memory:purge-standby', async () => {
+    if (appConfig.gameGuard !== false) {
+      const game = await gameguard.detect({ force: true });
+      if (game && game.running) return { ok: false, paused: true, message: 'Standby-memory purge is paused while a game is running.' };
+    }
+    return memory.purgeStandbyList();
+  });
   ipcMain.handle('app:is-admin', () => cleaner.isAdmin());
   // Health check: read-only. The window can only start it or open one of a few fixed Windows settings pages.
   let healthRunning = false;
@@ -328,15 +604,27 @@ app.whenReady().then(() => {
   ipcMain.handle('games:restore', (_event, game) => restoreGame(game));
   appConfig = updateConfig.loadConfig(app.getPath('userData'));
   applyUpdateChannel();
+  applyStartupLoginItem();
   ipcMain.handle('splash:state', () => splashLast);
   createSplashWindow();
-  createWindow();
+  const window = createWindow();
+  createTray(window);
   splashProgress('interface', 30, 52, 'Loading the interface', 'Fonts, pages and settings');
-  // The first update check now happens during startup. Later checks run quietly in the background.
-  if (app.isPackaged) setInterval(checkForUpdates, 4 * 60 * 60 * 1000);
+  // Automatic update checks are opt-in. Manual checks remain available from the update button.
+  if (app.isPackaged) setInterval(backgroundUpdateCheck, 4 * 60 * 60 * 1000);
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.show(); mainWindow.focus(); }
+    else { const window = createWindow(); createTray(window); }
   });
+});
+
+app.on('before-quit', () => {
+  isQuitting = true;
+  clearInterval(overlayTimer);
+  overlayMoving = false;
+  if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.destroy();
+  overlayWindow = null;
+  if (tray) { tray.destroy(); tray = null; }
 });
 
 app.on('window-all-closed', () => {

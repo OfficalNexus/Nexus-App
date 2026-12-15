@@ -17,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.ref }}
           fetch-depth: 0
 
       - uses: actions/setup-node@v4
@@ -34,7 +34,7 @@ jobs:
           fi
 
       - run: npm ci
-      - run: node --check main.js && node --check renderer.js && node --check preload.js && node --check health.js && node --check update-config.js
+      - run: node --check main.js && node --check renderer.js && node --check preload.js && node --check health.js && node --check update-config.js && node --check gameguard.js && node --check powershell.js && node test-safety.js
 
       # Signing is optional. With no secrets set this builds an unsigned installer, exactly as before.
       # See RELEASING.md for how to turn signing on.
@@ -71,7 +71,7 @@ jobs:
         shell: pwsh
         run: |
           $v = node -p "require('./package.json').version"
-          $sig = Get-AuthenticodeSignature "release-v140-installer/Nexus-Setup-$v.exe"
+          $sig = Get-AuthenticodeSignature "release-v140-installer/Nexus-Test44-Setup-$v.exe"
           Write-Host "Signature status: $($sig.Status)"
           Write-Host "Signed by: $($sig.SignerCertificate.Subject)"
           if ($sig.Status -ne 'Valid') { throw "The installer is not validly signed." }
@@ -104,12 +104,12 @@ jobs:
         shell: bash
         run: |
           v=$(node -p "require('./package.json').version")
-          hash=$(sha256sum "release-v140-installer/Nexus-Setup-$v.exe" | cut -d' ' -f1)
+          hash=$(sha256sum "release-v140-installer/Nexus-Test44-Setup-$v.exe" | cut -d' ' -f1)
           notes=$(printf 'Nexus %s Windows Checker\n\nBeta stage: only people with Beta updates turned on are offered this version. Run the "Promote release to everyone" workflow to roll it out to everyone.\n\nSHA-256 of Nexus-Setup-%s.exe:\n%s\n' "$v" "$v" "$hash")
           gh release create "v$v" --repo "$GITHUB_REPOSITORY" --title "Nexus $v" --notes "$notes" --prerelease || true
           gh release upload "v$v" --repo "$GITHUB_REPOSITORY" \
-            "release-v140-installer/Nexus-Setup-$v.exe" \
-            "release-v140-installer/Nexus-Setup-$v.exe.blockmap" \
+            "release-v140-installer/Nexus-Test44-Setup-$v.exe" \
+            "release-v140-installer/Nexus-Test44-Setup-$v.exe.blockmap" \
             "release-v140-installer/latest.yml" --clobber
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

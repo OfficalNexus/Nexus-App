@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { execFile } = require('child_process');
+const powershell = require('./powershell');
 
 const GAME_CACHE = new Map();
 const launcherNames = new Map([
@@ -78,13 +78,13 @@ function scanEpic() {
 function scanRegistry() {
   if (process.platform !== 'win32') return Promise.resolve([]);
   const script = `$roots=@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'); Get-ItemProperty $roots -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -and $_.InstallLocation -and $_.Publisher -notmatch 'Microsoft|NVIDIA|AMD|Intel|Adobe|Google|Mozilla|Discord|Valve|Epic Games' } | Select-Object DisplayName,InstallLocation,DisplayIcon | ConvertTo-Json -Compress`;
-  return new Promise(resolve => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], { windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (_error, stdout) => {
+  return new Promise(resolve => powershell.run(script, { timeout: 60000, strict: false }).then(stdout => {
     try {
       const parsed = JSON.parse(stdout || '[]');
       const list = Array.isArray(parsed) ? parsed : [parsed];
       resolve(list.filter(item => item?.DisplayName && item?.InstallLocation).map(item => makeGame(item.DisplayName, item.InstallLocation, 'unknown', item.DisplayIcon || '')));
     } catch (_) { resolve([]); }
-  }));
+  }).catch(() => resolve([])));
 }
 function addKnownRoots() {
   const candidates = [];
