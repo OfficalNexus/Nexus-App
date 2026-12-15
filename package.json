@@ -1,6 +1,6 @@
 {
   "name": "nexus-boost",
-  "version": "2.5.1-test44",
+  "version": "2.5.2-beta.1",
   "description": "Nexus Windows Checker",
   "author": "Nexus",
   "repository": "https://github.com/OfficalNexus/Nexus-App",
@@ -16,7 +16,7 @@
   },
   "build": {
     "appId": "com.nexusboost.app",
-    "productName": "Nexus-Test44",
+    "productName": "Nexus Beta",
     "asar": true,
     "files": [
       "main.js",
@@ -61,7 +61,7 @@
       "requestedExecutionLevel": "requireAdministrator"
     },
     "nsis": {
-      "artifactName": "Nexus-Test44-Setup-${version}.exe",
+      "artifactName": "Nexus-Beta-2.5.2-Setup.exe",
       "oneClick": false,
       "perMachine": false,
       "allowElevation": false,
@@ -92,7 +92,7 @@
       }
     ],
     "copyright": "Copyright (c) 2026 Nexus",
-    "executableName": "Nexus-Test44"
+    "executableName": "Nexus-Beta"
   },
   "dependencies": {
     "electron-updater": "^6.8.11"

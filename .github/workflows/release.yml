@@ -83,16 +83,19 @@ jobs:
           const fs = require('fs');
           const crypto = require('crypto');
           const v = require('./package.json').version;
-          const file = `release-v140-installer/Nexus-Test44-Setup-${v}.exe`;
+          const dir = 'release-v140-installer';
+          const name = fs.readdirSync(dir).find(value => /Setup.*\.exe$/.test(value) && !value.endsWith('.blockmap'));
+          if (!name) throw new Error('Installer was not found');
+          const file = `${dir}/${name}`;
           const data = fs.readFileSync(file);
           const sha512 = crypto.createHash('sha512').update(data).digest('base64');
           fs.writeFileSync('release-v140-installer/latest.yml', [
             `version: ${v}`,
             'files:',
-            `  - url: Nexus-Test44-Setup-${v}.exe`,
+            `  - url: ${name}`,
             `    sha512: ${sha512}`,
             `    size: ${data.length}`,
-            `path: Nexus-Test44-Setup-${v}.exe`,
+            `path: ${name}`,
             `sha512: ${sha512}`,
             `releaseDate: ${new Date().toISOString()}`,
             ''
@@ -104,12 +107,14 @@ jobs:
         shell: bash
         run: |
           v=$(node -p "require('./package.json').version")
-          hash=$(sha256sum "release-v140-installer/Nexus-Test44-Setup-$v.exe" | cut -d' ' -f1)
-          notes=$(printf 'Nexus %s Windows Checker\n\nBeta stage: only people with Beta updates turned on are offered this version. Run the "Promote release to everyone" workflow to roll it out to everyone.\n\nSHA-256 of Nexus-Setup-%s.exe:\n%s\n' "$v" "$v" "$hash")
-          gh release create "v$v" --repo "$GITHUB_REPOSITORY" --title "Nexus $v" --notes "$notes" --prerelease || true
+          installer=$(find release-v140-installer -maxdepth 1 -type f -name '*Setup*.exe' ! -name '*.blockmap' | head -n 1)
+          installer_name=$(basename "$installer")
+          hash=$(sha256sum "$installer" | cut -d' ' -f1)
+          notes=$(printf 'Nexus Beta 2.5.2\n\nBeta stage: only people with Beta updates turned on are offered this version.\n\nSHA-256 of %s:\n%s\n' "$installer_name" "$hash")
+          gh release create "v$v" --repo "$GITHUB_REPOSITORY" --title "Nexus Beta 2.5.2" --notes "$notes" --prerelease || true
           gh release upload "v$v" --repo "$GITHUB_REPOSITORY" \
-            "release-v140-installer/Nexus-Test44-Setup-$v.exe" \
-            "release-v140-installer/Nexus-Test44-Setup-$v.exe.blockmap" \
+            "$installer" \
+            "$installer.blockmap" \
             "release-v140-installer/latest.yml" --clobber
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
