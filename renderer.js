@@ -44,6 +44,7 @@
   const lastPageKey = 'nexus-last-page-v1';
   const lastSeenVersionKey = 'nexus-last-seen-version';
   const builtInChangelog = {
+    '2.5.4': ['Improved overall smoothness by updating live PC metrics in place instead of rebuilding the entire Overview page every second.', 'Reduced background work: game awareness now adapts its check rate when Nexus is hidden or not focused, while keeping the fast response when Nexus is active.', 'Pointer hover and Home-core effects are now coalesced to animation frames, reducing layout reads and unnecessary visual work during fast mouse movement.', 'Reduced unnecessary redraws without changing the Nexus design, updater, beta channel behavior, or live monitoring values.', 'Startup and active pages remain responsive while Health, Cleaner, Startup, GameGuard, monochrome styling, and sound-free behavior are preserved.', 'Nexus still does not inject into games, read game memory, install drivers, or change game files.'],
     '2.5.3': ['Fixed the startup What’s new popup for beta versions: Nexus now matches 2.5.3-beta.1 to the 2.5.3 changelog instead of showing only a generic message.', 'The changelog lookup now understands prerelease suffixes such as beta.1, beta.2, and test builds while keeping the full normal-version notes.', 'The popup continues to appear when the installed version changes and the full release notes remain available from the Home page.', 'Beta users continue on the beta update path and can receive this update after 2.5.2-beta.1.', 'The Overlay tab remains available as a Coming soon page while the feature is redesigned for a future version.', 'The removed FPS counter is not restored with an unreliable value. Nexus continues to avoid game injection, anti-cheat hooks, and game-memory reading.', 'The beta installer, blockmap, latest.yml manifest, release title, and changelog now use consistent Nexus Beta naming.', 'Existing updater download, progress, install, restart, stable-channel separation, Health, Cleaner, Startup, GameGuard, monochrome design, and sound-free behavior remain preserved.'],
     '2.5.2': ['Beta channel update: users who enable Beta updates can move from the stable 2.5.0 line into the beta update path and continue receiving later beta builds.', 'The Overlay tab now clearly says Coming soon while the feature is redesigned for a future version. Broken FPS output and controls were removed instead of showing an unreliable number.', 'The overlay work keeps the safety boundary intact: no game injection, anti-cheat hooks, game-memory reading, driver installation, or game-file changes.', 'Beta packaging now includes a Windows installer, blockmap, and latest.yml updater manifest so beta clients can receive the next prerelease through the in-app updater.', 'Improved release notes and beta labeling make it clearer which changes are for beta testers and which releases are stable.', 'Preserved the existing monochrome interface, sound-free behavior, updater flow, Health checks, Cleaner, Startup manager, GameGuard protection, and user-controlled preferences.', 'Preserved safe telemetry behavior: CPU, memory, and Windows GPU readings are used only when available, and unsupported values are not invented.', 'This beta remains separate from the stable channel. Users who keep Beta updates disabled continue using stable releases only.'],
     '2.6.0': ['Game awareness: when a game seems to be running, Nexus asks before scans, cleaning and app updates, skips background update checks, and shows a Game running badge. It never touches the game.', 'Safer launching: PowerShell is now started by its full Windows path without the Bypass or EncodedCommand flags that security tools distrust.', 'Smoother, livelier hover effects on tabs, cards and rows, with a glow that follows your pointer. Decorative animation rests when Nexus is in the background, and the heavy blur effects are gone.', 'The update list no longer redraws while an app is updating, so clicks are never missed.'],
@@ -437,7 +438,7 @@
     const gpuName = gpu?.Name || 'Not detected';
     const gpuVersion = gpu?.DriverVersion ? `Driver ${gpu.DriverVersion}` : 'Driver information unavailable';
     const refresh = `<button class="button secondary" id="refresh-overview" ${overviewState.loading ? 'disabled' : ''}>${overviewState.loading ? 'Refreshing…' : 'Refresh'} <span class="nav-icon">${icon('refresh')}</span></button>`;
-    const metric = (label, value, detail) => `<article class="card overview-metric"><small>${escape(label)}</small><strong>${escape(value)}</strong><span>${escape(detail || '')}</span></article>`;
+    const metric = (label, value, detail) => { const id = label.toLowerCase().replace(/[^a-z]+/g, '-').replace(/^-|-$/g, ''); return `<article class="card overview-metric"><small>${escape(label)}</small><strong id="overview-${id}-value">${escape(value)}</strong><span id="overview-${id}-detail">${escape(detail || '')}</span></article>`; };
     const driveCards = drives.length ? drives.map(d => { const size = Number(d.Size) || 0, free = Number(d.FreeSpace) || 0; return `<div class="overview-drive"><div class="row space-between"><b>${escape(d.DeviceID || 'Drive')}</b><span>${formatSize(free)} free</span></div><div class="progress-track"><div class="progress-fill" style="width:${Math.max(0, Math.min(100, size ? free / size * 100 : 0))}%"></div></div><small>${formatSize(size)} total</small></div>`; }).join('') : '<p class="field-hint">Storage details are unavailable.</p>';
     return heading('PC Overview', 'A read-only snapshot of the Windows PC running Nexus.', refresh) +
       (overviewState.message ? notice(overviewState.message) : '') +
@@ -458,8 +459,23 @@
     try {
       const live = await window.aurora.systemInfoLive();
       overviewState.info = overviewState.info ? { ...overviewState.info, ...live } : live;
-      if (state.page === 'overview') render();
+      if (state.page === 'overview') updateOverviewMetrics();
     } catch (_) { /* Keep the last good reading visible. */ }
+  }
+  function updateOverviewMetrics() {
+    if (state.page !== 'overview') return;
+    const s = overviewState.info, cpu = s?.cpu, mem = s?.memory;
+    const values = {
+      'cpu-usage': [cpu ? `${cpu.usage}%` : '—', cpu ? `${cpu.cores} logical cores` : 'Reading processor'],
+      'memory-usage': [mem ? `${mem.usage}%` : '—', mem ? `${formatSize(mem.used)} of ${formatSize(mem.total)}` : 'Reading RAM'],
+      'gpu-usage': [Number.isFinite(Number(s?.gpu?.usage)) ? `${s.gpu.usage}%` : '—', s?.gpus?.[0]?.Name || 'Driver counter unavailable'],
+      'windows-uptime': [s ? overviewUptime(s.uptime) : '—', s?.computer || 'Reading system']
+    };
+    for (const [id, [value, detail]] of Object.entries(values)) {
+      const valueNode = $(`#overview-${id}-value`), detailNode = $(`#overview-${id}-detail`);
+      if (valueNode && valueNode.textContent !== value) valueNode.textContent = value;
+      if (detailNode && detailNode.textContent !== detail) detailNode.textContent = detail;
+    }
   }
   function syncOverviewLive() {
     if (state.page === 'overview') {
@@ -526,10 +542,12 @@
   // small upper-right badge; it never opens a dialog, changes page, or shows scan progress.
   const GAME_POLL_MS = 1000;
   let gamePollTimer = 0;
-  const startGameMonitor = () => {
-    if (gamePollTimer) clearInterval(gamePollTimer);
-    gamePollTimer = setInterval(() => { if (gameGuardOn) refreshGame(false); }, GAME_POLL_MS);
+  const scheduleGameMonitor = () => {
+    clearTimeout(gamePollTimer);
+    const delay = document.hidden ? 5000 : (document.hasFocus() ? GAME_POLL_MS : 3000);
+    gamePollTimer = setTimeout(async () => { if (gameGuardOn) await refreshGame(false); scheduleGameMonitor(); }, delay);
   };
+  const startGameMonitor = () => scheduleGameMonitor();
   Promise.resolve(window.aurora?.getGameConfig?.()).then(config => {
     gameGuardOn = !config || config.enabled !== false;
     return refreshGame(false);
@@ -537,7 +555,8 @@
     startGameMonitor();
     if (state.page === 'settings') render();
   }).catch(() => { startGameMonitor(); });
-  window.addEventListener('focus', () => { if (gameGuardOn && Date.now() - gameInfo.checkedAt > 60000) refreshGame(false).then(() => { if (state.page === 'settings') render(); }); });
+  window.addEventListener('focus', () => { scheduleGameMonitor(); if (gameGuardOn && Date.now() - gameInfo.checkedAt > 60000) refreshGame(false).then(() => { if (state.page === 'settings') render(); }); });
+  document.addEventListener('visibilitychange', scheduleGameMonitor);
   // Decorative animations rest while Nexus is in the background, so they never use graphics power next to a game.
   const setIdle = () => document.body.classList.toggle('idle', document.hidden || !document.hasFocus());
   window.addEventListener('blur', setIdle); window.addEventListener('focus', setIdle); document.addEventListener('visibilitychange', setIdle);
@@ -1445,14 +1464,21 @@
     }
   });
 
+  let heroPointerFrame = 0, heroPointerEvent = null;
   document.addEventListener('pointermove', event => {
-    const hero = $('#hero'), core = $('#core');
-    if (!hero || !core || document.body.classList.contains('no-motion')) return;
-    const box = hero.getBoundingClientRect();
-    const inside = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
-    const x = inside ? ((event.clientX - box.left) / box.width) * 2 - 1 : 0;
-    const y = inside ? ((event.clientY - box.top) / box.height) * 2 - 1 : 0;
-    core.style.setProperty('--px', x.toFixed(3)); core.style.setProperty('--py', y.toFixed(3));
+    if (document.body.classList.contains('no-motion')) return;
+    heroPointerEvent = event;
+    if (heroPointerFrame) return;
+    heroPointerFrame = requestAnimationFrame(() => {
+      heroPointerFrame = 0;
+      const hero = $('#hero'), core = $('#core'), pointer = heroPointerEvent;
+      if (!hero || !core || !pointer) return;
+      const box = hero.getBoundingClientRect();
+      const inside = pointer.clientX >= box.left && pointer.clientX <= box.right && pointer.clientY >= box.top && pointer.clientY <= box.bottom;
+      const x = inside ? ((pointer.clientX - box.left) / box.width) * 2 - 1 : 0;
+      const y = inside ? ((pointer.clientY - box.top) / box.height) * 2 - 1 : 0;
+      core.style.setProperty('--px', x.toFixed(3)); core.style.setProperty('--py', y.toFixed(3));
+    });
   }, { passive: true });
   // ---- Slim overlay scrollbar that matches the app (the native one is hidden) ----
   (() => {

@@ -130,7 +130,7 @@ app.setName('Nexus');
 // ---- Startup screen ---------------------------------------------------------
 // The loading bar follows real startup steps (interface, permissions, update check). SPLASH_MIN_MS is only a
 // floor so the screen never flashes past; change it here if you want the startup screen shorter or longer.
-const SPLASH_MIN_MS = 2500;
+const SPLASH_MIN_MS = 1800;
 const SPLASH_EXIT_MS = 280;
 const SPLASH_FAILSAFE_MS = 15000;
 let splashWindow = null;
