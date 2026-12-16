@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('aurora', {
   version: () => ipcRenderer.invoke('app:version'),
+  reportBug: () => ipcRenderer.invoke('app:report-bug'),
   checkForUpdate: () => ipcRenderer.invoke('app:check-update'),
   getUpdateState: () => ipcRenderer.invoke('app:update-state'),
   getUpdateConfig: () => ipcRenderer.invoke('updates:get-config'),

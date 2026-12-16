@@ -420,6 +420,12 @@ function createWindow() {
 
 app.whenReady().then(() => {
   ipcMain.handle('app:version', () => app.getVersion());
+  ipcMain.handle('app:report-bug', () => {
+    const title = encodeURIComponent(`Bug report — Nexus ${app.getVersion()}`);
+    const body = encodeURIComponent(`## Nexus bug report\n\n**Nexus version:** ${app.getVersion()}\n**Windows version:** \n\n### What happened?\n\n### Steps to reproduce\n1. \n2. \n3. \n\n### Expected behavior\n\n### Additional details\n`);
+    const url = `https://github.com/OfficalNexus/Nexus-App/issues/new?title=${title}&body=${body}`;
+    return shell.openExternal(url).then(() => true).catch(() => false);
+  });
   ipcMain.handle('window:minimize', event => {
     BrowserWindow.fromWebContents(event.sender)?.minimize();
   });
