@@ -1,6 +1,6 @@
 {
   "name": "nexus-boost",
-  "version": "2.5.4-beta.1",
+  "version": "2.5.5-beta.1",
   "description": "Nexus Windows Checker",
   "author": "Nexus",
   "repository": "https://github.com/OfficalNexus/Nexus-App",
@@ -61,7 +61,7 @@
       "requestedExecutionLevel": "requireAdministrator"
     },
     "nsis": {
-      "artifactName": "Nexus-Beta-2.5.4-Setup.exe",
+      "artifactName": "Nexus-Beta-2.5.5-Setup.exe",
       "oneClick": false,
       "perMachine": false,
       "allowElevation": false,

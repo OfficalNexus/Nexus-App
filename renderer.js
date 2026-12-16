@@ -44,6 +44,7 @@
   const lastPageKey = 'nexus-last-page-v1';
   const lastSeenVersionKey = 'nexus-last-seen-version';
   const builtInChangelog = {
+    '2.5.5': ['Reduced idle background work so Nexus uses fewer resources when it is open but not actively being used.', 'PC Overview live readings now pause while Nexus is hidden or unfocused and resume automatically when the window becomes active.', 'Overview updates use adaptive scheduling instead of a permanent one-second timer, reducing repeated IPC calls and temporary objects during idle use.', 'Game awareness and the existing smoothness improvements remain active with adaptive polling and no unnecessary hidden-window redraws.', 'The updater, beta channel, installer, changelog popup, Health, Cleaner, Startup, GameGuard, monochrome design, and sound-free behavior remain preserved.', 'Nexus still does not inject into games, read game memory, install drivers, or change game files. Electron and Chromium still use a normal baseline amount of memory for a desktop application.'],
     '2.5.4': ['Improved overall smoothness by updating live PC metrics in place instead of rebuilding the entire Overview page every second.', 'Reduced background work: game awareness now adapts its check rate when Nexus is hidden or not focused, while keeping the fast response when Nexus is active.', 'Pointer hover and Home-core effects are now coalesced to animation frames, reducing layout reads and unnecessary visual work during fast mouse movement.', 'Reduced unnecessary redraws without changing the Nexus design, updater, beta channel behavior, or live monitoring values.', 'Startup and active pages remain responsive while Health, Cleaner, Startup, GameGuard, monochrome styling, and sound-free behavior are preserved.', 'Nexus still does not inject into games, read game memory, install drivers, or change game files.'],
     '2.5.3': ['Fixed the startup What’s new popup for beta versions: Nexus now matches 2.5.3-beta.1 to the 2.5.3 changelog instead of showing only a generic message.', 'The changelog lookup now understands prerelease suffixes such as beta.1, beta.2, and test builds while keeping the full normal-version notes.', 'The popup continues to appear when the installed version changes and the full release notes remain available from the Home page.', 'Beta users continue on the beta update path and can receive this update after 2.5.2-beta.1.', 'The Overlay tab remains available as a Coming soon page while the feature is redesigned for a future version.', 'The removed FPS counter is not restored with an unreliable value. Nexus continues to avoid game injection, anti-cheat hooks, and game-memory reading.', 'The beta installer, blockmap, latest.yml manifest, release title, and changelog now use consistent Nexus Beta naming.', 'Existing updater download, progress, install, restart, stable-channel separation, Health, Cleaner, Startup, GameGuard, monochrome design, and sound-free behavior remain preserved.'],
     '2.5.2': ['Beta channel update: users who enable Beta updates can move from the stable 2.5.0 line into the beta update path and continue receiving later beta builds.', 'The Overlay tab now clearly says Coming soon while the feature is redesigned for a future version. Broken FPS output and controls were removed instead of showing an unreliable number.', 'The overlay work keeps the safety boundary intact: no game injection, anti-cheat hooks, game-memory reading, driver installation, or game-file changes.', 'Beta packaging now includes a Windows installer, blockmap, and latest.yml updater manifest so beta clients can receive the next prerelease through the in-app updater.', 'Improved release notes and beta labeling make it clearer which changes are for beta testers and which releases are stable.', 'Preserved the existing monochrome interface, sound-free behavior, updater flow, Health checks, Cleaner, Startup manager, GameGuard protection, and user-controlled preferences.', 'Preserved safe telemetry behavior: CPU, memory, and Windows GPU readings are used only when available, and unsupported values are not invented.', 'This beta remains separate from the stable channel. Users who keep Beta updates disabled continue using stable releases only.'],
@@ -455,7 +456,7 @@
     overviewState.loading = false; if (state.page === 'overview') render();
   }
   async function updateOverviewLive() {
-    if (overviewState.loading || !window.aurora?.systemInfoLive) return;
+    if (state.page !== 'overview' || document.hidden || !document.hasFocus() || overviewState.loading || !window.aurora?.systemInfoLive) return;
     try {
       const live = await window.aurora.systemInfoLive();
       overviewState.info = overviewState.info ? { ...overviewState.info, ...live } : live;
@@ -477,10 +478,16 @@
       if (detailNode && detailNode.textContent !== detail) detailNode.textContent = detail;
     }
   }
+  function scheduleOverviewLive() {
+    clearTimeout(overviewLiveTimer);
+    overviewLiveTimer = 0;
+    if (state.page !== 'overview') return;
+    const delay = document.hidden ? 10000 : (document.hasFocus() ? 1000 : 4000);
+    overviewLiveTimer = setTimeout(async () => { await updateOverviewLive(); scheduleOverviewLive(); }, delay);
+  }
   function syncOverviewLive() {
-    if (state.page === 'overview') {
-      if (!overviewLiveTimer) overviewLiveTimer = setInterval(updateOverviewLive, 1000);
-    } else if (overviewLiveTimer) { clearInterval(overviewLiveTimer); overviewLiveTimer = 0; }
+    if (state.page === 'overview') scheduleOverviewLive();
+    else if (overviewLiveTimer) { clearTimeout(overviewLiveTimer); overviewLiveTimer = 0; }
   }
   function overlayPage() {
     return heading('Overlay', 'A future performance overlay is planned for Nexus.', '') +
@@ -559,7 +566,9 @@
   document.addEventListener('visibilitychange', scheduleGameMonitor);
   // Decorative animations rest while Nexus is in the background, so they never use graphics power next to a game.
   const setIdle = () => document.body.classList.toggle('idle', document.hidden || !document.hasFocus());
-  window.addEventListener('blur', setIdle); window.addEventListener('focus', setIdle); document.addEventListener('visibilitychange', setIdle);
+  window.addEventListener('blur', () => { setIdle(); scheduleOverviewLive(); });
+  window.addEventListener('focus', () => { setIdle(); scheduleOverviewLive(); });
+  document.addEventListener('visibilitychange', () => { setIdle(); scheduleOverviewLive(); });
 
   // ---- Apps (winget) ----
   function appsBusy() { return appsState.loading || appsState.batch.running || Object.values(appsState.rows).some(row => row.state === 'running'); }
